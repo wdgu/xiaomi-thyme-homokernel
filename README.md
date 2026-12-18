@@ -16,6 +16,8 @@
 
 在 Actions 页面手动运行「构建 thyme 内核」工作流，依次选择目标系统、root 后端（`sukisunova`、`bakasu` 或 `none`）、是否启用 SUSFS、是否启用 NoMount 以及是否启用防格机保护（Baseband Guard）。防格机保护默认开启，关闭时 AK3 包名会追加 `-nobbg`。构建完成后，可直接刷入的 AK3 包会随对应的 Release 发布。
 
+每次构建都会从上游自动获取依赖：SukiSU Nova 使用官方仓库 `SukiSU-Nova/SukiSU-Nova` 的 `builtin` 分支，BakaSU 使用 `Baka-SU/BakaSU` 的 `main` 分支；启用 NoMount 时，通过 GitHub Releases API 获取其最新正式版（非预发布）并检出对应标签。任一上游获取失败都会终止构建，不会静默回退到旧版本。日志会输出实际检出的提交或 Release 标签。
+
 本地构建需使用 ZyC-Clang 16.0.6：
 
 ```bash
@@ -36,7 +38,7 @@ KSU=sukisu SUSFS=1 BBG=0 bash build_kernel.sh thyme miui
 - [LineageOS 24.0 内核源码（Xiaomi SM8250）](https://github.com/LineageOS/android_kernel_xiaomi_sm8250/tree/lineage-24.0)：本内核所基于的源码（Linux 4.19）。
 - [小米内核开源仓库](https://github.com/MiCode/Xiaomi_Kernel_OpenSource)：小米官方 SM8250 内核源码。
 - [kernel_xiaomi_sm8250](https://github.com/UtsavBalar1231/kernel_xiaomi_sm8250)（UtsavBalar1231）：SM8250 内核参考。
-- [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova)：root 方案；本仓库使用其 `builtin` 分支（[shirkneko/SukiSU](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU)）及其 SUSFS 集成实现。
+- [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova)：root 方案；构建时自动获取官方 `builtin` 分支及其 SUSFS 集成实现。
 - [BakaSU](https://github.com/Baka-SU/BakaSU)：root 方案与手动挂钩接口。
 - [KernelSU](https://github.com/tiann/KernelSU)：内核级 root 框架及挂钩接口。
 - [SUSFS](https://gitlab.com/simonpunk/susfs4ksu)（simonpunk）：SUSFS 2.4.0 及其内核侧补丁。
