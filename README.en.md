@@ -16,6 +16,8 @@ This repository provides a third-party custom kernel for the Xiaomi 10S (`thyme`
 
 Run the `构建 thyme 内核` workflow manually from the Actions page, selecting the target OS, the root backend (`sukisunova`, `bakasu` or `none`), whether to enable SUSFS, whether to enable NoMount, and whether to enable anti-brick protection (Baseband Guard). Baseband Guard is enabled by default; when it is disabled, the AK3 package name gains a `-nobbg` suffix. Once the build completes, the ready-to-flash AK3 package is published with the corresponding release.
 
+Every build fetches its dependencies from upstream: SukiSU Nova uses the official `SukiSU-Nova/SukiSU-Nova` `builtin` branch, BakaSU uses `Baka-SU/BakaSU` `main`, and when NoMount is enabled the build queries the GitHub Releases API for its latest stable (non-prerelease) release and checks out that tag. A failure to retrieve any selected upstream dependency stops the build; it never silently falls back to an older version. The build log prints the checked-out commit or release tag.
+
 Local builds require ZyC-Clang 16.0.6:
 
 ```bash
@@ -36,7 +38,7 @@ This kernel builds on, or refers to, the work of the following individuals and p
 - [LineageOS 24.0 kernel source (Xiaomi SM8250)](https://github.com/LineageOS/android_kernel_xiaomi_sm8250/tree/lineage-24.0): the kernel source on which this project is based (Linux 4.19).
 - [Xiaomi Kernel Open Source](https://github.com/MiCode/Xiaomi_Kernel_OpenSource): Xiaomi's official SM8250 kernel source.
 - [kernel_xiaomi_sm8250](https://github.com/UtsavBalar1231/kernel_xiaomi_sm8250) (UtsavBalar1231): SM8250 kernel reference.
-- [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova): root solution; this repository uses its `builtin` branch ([shirkneko/SukiSU](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU)) and its SUSFS integration.
+- [SukiSU Nova](https://github.com/SukiSU-Nova/SukiSU-Nova): root solution; the build automatically fetches the official `builtin` branch and its SUSFS integration.
 - [BakaSU](https://github.com/Baka-SU/BakaSU): root solution and manual hook interface.
 - [KernelSU](https://github.com/tiann/KernelSU): kernel-level root framework and hook interface.
 - [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) (simonpunk): SUSFS 2.4.0 and its kernel-side patches.
