@@ -18,6 +18,8 @@
 
 每次构建都会从上游自动获取依赖：SukiSU Nova 使用官方仓库 `SukiSU-Nova/SukiSU-Nova` 的 `builtin` 分支，BakaSU 使用 `Baka-SU/BakaSU` 的 `main` 分支；启用 NoMount 时，通过 GitHub Releases API 获取其最新正式版（非预发布）并检出对应标签。任一上游获取失败都会终止构建，不会静默回退到旧版本。日志会输出实际检出的提交或 Release 标签。
 
+每次构建都会从上游自动获取依赖：SukiSU Nova 使用官方仓库 `SukiSU-Nova/SukiSU-Nova` 的 `builtin` 分支，BakaSU 使用 `Baka-SU/BakaSU` 的 `main` 分支；启用 NoMount 时，通过 GitHub Releases API 获取其最新正式版（非预发布）并检出对应标签。任一上游获取失败都会终止构建，不会静默回退到旧版本。日志会输出实际检出的提交或 Release 标签。
+
 本地构建需使用 ZyC-Clang 16.0.6：
 
 ```bash
