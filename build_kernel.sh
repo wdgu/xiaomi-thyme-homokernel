@@ -131,10 +131,10 @@ fi
 # Two backends are supported.  SukiSU Nova gets the branch-link (no SUSFS)
 # or the SUSFS inline hooks; BakaSU gets the SUSFS inline hooks or its own
 # manual hook mode.  The kernel side carries the hook sites both expect.
-SUKISU_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova.git"
-SUKISU_REF="builtin"
+SUKISU_REPO="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+SUKISU_REF="5803ed42d1076c18fd4a9a2f8affa24a5fd0876a"
 BAKASU_REPO="https://github.com/Baka-SU/BakaSU.git"
-BAKASU_REF="main"
+BAKASU_REF="963810b7a14406599ced98b8d64107921b01a951"
 
 if [ "${KSU_BACKEND}" != "none" ]; then
     echo "==========================================="
@@ -143,9 +143,9 @@ if [ "${KSU_BACKEND}" != "none" ]; then
     rm -rf KernelSU
     case "${KSU_BACKEND}" in
     sukisu)
-        echo "[*] Fetching latest SukiSU Nova from ${SUKISU_REPO} (${SUKISU_REF})"
-        git clone --depth=1 --branch "${SUKISU_REF}" "${SUKISU_REPO}" KernelSU
-        echo "[*] SukiSU Nova commit: $(git -C KernelSU rev-parse --short HEAD)"
+        git clone --depth=1 --branch builtin "${SUKISU_REPO}" KernelSU
+        git -C KernelSU fetch --depth=1 origin "${SUKISU_REF}" 2>/dev/null || true
+        git -C KernelSU checkout --detach "${SUKISU_REF}" 2>/dev/null || true
 
         # 4.19 has no path_mount(); the private remount of "/" is optional
         # hardening, so drop the call instead of pulling in a 5.12 API.
@@ -204,9 +204,9 @@ print("[*] SukiSU Nova patched for Linux 4.19 access_ok() and SELinux declaratio
 PYSUKI419
         ;;
     bakasu)
-        echo "[*] Fetching latest BakaSU from ${BAKASU_REPO} (${BAKASU_REF})"
-        git clone --depth=1 --branch "${BAKASU_REF}" "${BAKASU_REPO}" KernelSU
-        echo "[*] BakaSU commit: $(git -C KernelSU rev-parse --short HEAD)"
+        git clone --depth=1 "${BAKASU_REPO}" KernelSU
+        git -C KernelSU fetch --depth=1 origin "${BAKASU_REF}" 2>/dev/null || true
+        git -C KernelSU checkout --detach "${BAKASU_REF}" 2>/dev/null || true
 
         SMN=KernelSU/kernel/infra/su_mount_ns.c
         if [ -f "${SMN}" ]; then
@@ -233,36 +233,13 @@ if [ "${NOMOUNT}" = "1" ]; then
     echo "==========================================="
     echo " [*] Initializing NoMount"
     echo "==========================================="
-    NOMOUNT_REPO="https://github.com/maxsteeel/nomount.git"
-    NOMOUNT_API="https://api.github.com/repos/maxsteeel/nomount/releases/latest"
-    NOMOUNT_RELEASE_JSON="$(mktemp)"
+    NOMOUNT_REF="v2.3.1"
     rm -rf NoMount
-    echo "[*] Resolving latest stable NoMount release from GitHub API..."
-    if ! curl -fL --retry 4 --retry-all-errors \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${NOMOUNT_API}" -o "${NOMOUNT_RELEASE_JSON}"; then
-        rm -f "${NOMOUNT_RELEASE_JSON}"
-        echo "[!] Failed to query the latest stable NoMount release"
+    if ! git clone --depth=1 --branch "${NOMOUNT_REF}" \
+            https://github.com/maxsteeel/nomount NoMount; then
+        echo "[!] NoMount clone failed"
         exit 1
     fi
-    NOMOUNT_REF="$(python3 - "${NOMOUNT_RELEASE_JSON}" <<'PYNMREL'
-import json, sys
-with open(sys.argv[1], encoding='utf-8') as f:
-    release = json.load(f)
-tag = release.get('tag_name')
-if release.get('draft') or release.get('prerelease') or not isinstance(tag, str) or not tag.strip():
-    raise SystemExit('GitHub API did not return a valid stable NoMount release tag')
-print(tag.strip())
-PYNMREL
-    )" || { rm -f "${NOMOUNT_RELEASE_JSON}"; echo "[!] Invalid NoMount release metadata"; exit 1; }
-    rm -f "${NOMOUNT_RELEASE_JSON}"
-    echo "[*] Latest stable NoMount release: ${NOMOUNT_REF}"
-    if ! git clone --depth=1 --branch "${NOMOUNT_REF}" "${NOMOUNT_REPO}" NoMount; then
-        echo "[!] NoMount clone failed for release ${NOMOUNT_REF}"
-        exit 1
-    fi
-    echo "[*] NoMount commit: $(git -C NoMount rev-parse --short HEAD)"
     if [ ! -d NoMount/kernel/src ]; then
         echo "[!] NoMount/kernel/src missing"
         exit 1
