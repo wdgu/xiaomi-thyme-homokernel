@@ -202,6 +202,26 @@ with open(rules_path, "w", encoding="utf-8") as f:
 
 print("[*] SukiSU Nova patched for Linux 4.19 access_ok() and SELinux declarations")
 PYSUKI419
+
+        # SukiSU Nova only compiles feature/selinux_hide.c on Linux >= 5.10.
+        # This 4.19 tree has an older selinuxfs hook that references those
+        # symbols whenever SUSFS is enabled. Gate that legacy hook at the
+        # same upstream version boundary; SUSFS itself remains enabled.
+        python3 - security/selinux/selinuxfs.c <<'PYSELINUX419'
+import sys
+p = sys.argv[1]
+with open(p, encoding="utf-8") as f:
+    s = f.read()
+old = "#if defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_HOMOKERNEL_KSU_BAKASU)"
+new = "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_HOMOKERNEL_KSU_BAKASU)"
+count = s.count(old)
+if count != 3:
+    raise SystemExit(f"expected 3 legacy SukiSU SELinux-hide guards, found {count}; refusing an unsafe patch")
+s = s.replace(old, new)
+with open(p, "w", encoding="utf-8") as f:
+    f.write(s)
+print("[*] SukiSU SELinux-hide hook gated off on Linux 4.19 (unsupported upstream implementation)")
+PYSELINUX419
         ;;
     bakasu)
         echo "[*] Fetching latest BakaSU from ${BAKASU_REPO} (${BAKASU_REF})"
