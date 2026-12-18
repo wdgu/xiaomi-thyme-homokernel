@@ -160,6 +160,48 @@ if old in s:
     open(p, 'w').write(s)
     print('[*] su_mount_ns.c patched for 4.19')
 PYSMN
+
+        # SukiSU Nova builtin currently targets the two-argument access_ok()
+        # API and declares SELinux policy objects unconditionally. This tree
+        # is Linux 4.19: access_ok() needs VERIFY_WRITE, and the policy objects
+        # are only used by the >=5.10 SELinux implementation.
+        python3 - KernelSU/kernel/extension/kpm/kpm.c KernelSU/kernel/selinux/rules.c <<'PYSUKI419'
+import sys
+
+kpm_path, rules_path = sys.argv[1:3]
+
+with open(kpm_path, encoding="utf-8") as f:
+    kpm = f.read()
+old_access = "access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))"
+new_access = "access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))"
+if kpm.count(old_access) != 1:
+    raise SystemExit("unexpected SukiSU kpm.c access_ok() source; refusing an unsafe patch")
+kpm = kpm.replace(old_access, new_access)
+with open(kpm_path, "w", encoding="utf-8") as f:
+    f.write(kpm)
+
+with open(rules_path, encoding="utf-8") as f:
+    rules = f.read()
+old_decl = """void apply_kernelsu_rules(void)
+{
+    struct selinux_policy *pol, *old_pol;
+    struct policydb *db;
+"""
+new_decl = """void apply_kernelsu_rules(void)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+    struct selinux_policy *pol, *old_pol;
+#endif
+    struct policydb *db;
+"""
+if rules.count(old_decl) != 1:
+    raise SystemExit("unexpected SukiSU rules.c declarations; refusing an unsafe patch")
+rules = rules.replace(old_decl, new_decl)
+with open(rules_path, "w", encoding="utf-8") as f:
+    f.write(rules)
+
+print("[*] SukiSU Nova patched for Linux 4.19 access_ok() and SELinux declarations")
+PYSUKI419
         ;;
     bakasu)
         echo "[*] Fetching latest BakaSU from ${BAKASU_REPO} (${BAKASU_REF})"
