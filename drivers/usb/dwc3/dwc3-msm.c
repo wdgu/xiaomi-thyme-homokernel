@@ -4842,13 +4842,14 @@ static void dwc3_usb_snapshot_work(struct work_struct *w)
 	int cpu;
 
 	pr_err("usb-snapshot: left=%d\n", mdwc->snapshot_left);
-	show_state_filter(TASK_UNINTERRUPTIBLE);
+	if (mdwc->snapshot_left % 8 == 0)
+		show_state_filter(TASK_UNINTERRUPTIBLE);
 	for_each_online_cpu(cpu)
 		smp_call_function_single(cpu, dwc3_snapshot_dump_cpu, NULL, 0);
 
 	if (--mdwc->snapshot_left > 0)
 		schedule_delayed_work(&mdwc->snapshot_work,
-				      msecs_to_jiffies(150));
+				      msecs_to_jiffies(60));
 }
 
 static void dwc3_otg_sm_work(struct work_struct *w)
@@ -5075,9 +5076,9 @@ static void dwc3_otg_sm_work(struct work_struct *w)
 	 */
 	if (!mdwc->vbus_active && mdwc->drd_state == DRD_STATE_IDLE &&
 	    !work_pending(&mdwc->snapshot_work.work)) {
-		mdwc->snapshot_left = 8;
+		mdwc->snapshot_left = 80;
 		schedule_delayed_work(&mdwc->snapshot_work,
-				      msecs_to_jiffies(50));
+				      msecs_to_jiffies(30));
 	}
 ret:
 	return;
