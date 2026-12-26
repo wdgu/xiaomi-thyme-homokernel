@@ -2905,6 +2905,27 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 		dwc3_msm_power_collapse_por(mdwc);
 
 		mdwc->lpm_flags &= ~MDWC3_POWER_COLLAPSE;
+	} else {
+		/*
+		 * EXPERIMENT F: the GDSC/sleep_clk were not collapsed
+		 * (experiment D), but the core still went through clock gating
+		 * and PHY suspend.  Reset and re-initialise it so the
+		 * controller is back in a known state; without this repeated
+		 * resumes left the host unable to enumerate ("device not
+		 * accepting address", -71/-108).
+		 */
+		int rst;
+
+		rst = reset_control_assert(mdwc->core_reset);
+		if (rst)
+			dev_err(mdwc->dev, "%s:core_reset assert failed\n",
+				__func__);
+		usleep_range(1000, 1200);
+		rst = reset_control_deassert(mdwc->core_reset);
+		if (rst)
+			dev_err(mdwc->dev, "%s:core_reset deassert failed\n",
+				__func__);
+		dwc3_msm_power_collapse_por(mdwc);
 	}
 
 	atomic_set(&dwc->in_lpm, 0);
