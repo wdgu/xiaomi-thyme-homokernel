@@ -259,29 +259,32 @@ void pdphy_enable_irq(struct usb_pdphy *pdphy, bool enable)
 	}
 
 	/*
-	 * Do not wait for the threads here.  pd_phy_close() runs on the
-	 * ordered usbpd_wq; a PD PHY irq thread (e.g. sig_rx -> phy_sig_received)
-	 * may be inside power_supply_set_property() waiting on smb5 while
-	 * handle_disconnect() waits for that very thread in disable_irq().
-	 * The handlers already check pdphy->is_opened and pd_phy_write()
-	 * checks it too, so an in-flight handler safely sees "not opened".
+	 * ISOLATION TEST 13: go back to synchronous disable_irq() here.  The
+	 * earlier deadlock (a PHY irq thread blocked in
+	 * power_supply_set_property -> smb5 while handle_disconnect() waited
+	 * for it) was caused by that call being inside phy_sig_received(),
+	 * which is gone now.  With nosync, a PHY thread can still be alive
+	 * when pd_phy_open() later runs enable_irq() from usbpd_wq, and
+	 * enable_irq() waits for the threaded handler; if that handler is
+	 * waiting on smb5 the whole usbpd_wq stalls.  Sync here drains the
+	 * threads while we still have a clean context.
 	 */
-	disable_irq_nosync(pdphy->sig_tx_irq);
-	disable_irq_nosync(pdphy->sig_rx_irq);
+	disable_irq(pdphy->sig_tx_irq);
+	disable_irq(pdphy->sig_rx_irq);
 	if (pdphy->sig_rx_wake_enabled) {
 		disable_irq_wake(pdphy->sig_rx_irq);
 		pdphy->sig_rx_wake_enabled = false;
 	}
-	disable_irq_nosync(pdphy->msg_tx_irq);
+	disable_irq(pdphy->msg_tx_irq);
 	if (!pdphy->in_test_data_mode)
-		disable_irq_nosync(pdphy->msg_rx_irq);
+		disable_irq(pdphy->msg_rx_irq);
 	if (pdphy->msg_rx_wake_enabled) {
 		disable_irq_wake(pdphy->msg_rx_irq);
 		pdphy->msg_rx_wake_enabled = false;
 	}
-	disable_irq_nosync(pdphy->msg_tx_failed_irq);
-	disable_irq_nosync(pdphy->msg_tx_discarded_irq);
-	disable_irq_nosync(pdphy->msg_rx_discarded_irq);
+	disable_irq(pdphy->msg_tx_failed_irq);
+	disable_irq(pdphy->msg_tx_discarded_irq);
+	disable_irq(pdphy->msg_rx_discarded_irq);
 }
 
 static int pdphy_reg_read(struct usb_pdphy *pdphy, u8 *val, u16 addr, int count)
