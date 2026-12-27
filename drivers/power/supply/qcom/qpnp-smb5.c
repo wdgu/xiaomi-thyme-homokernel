@@ -1741,7 +1741,16 @@ static int smb5_usb_set_prop(struct power_supply *psy,
 				val->intval >= 0, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_PR_SWAP:
-		rc = smblib_set_prop_pr_swap_in_progress(chg, val);
+		/*
+		 * ISOLATION TEST 7: skip the whole PR_SWAP setter.  Test 6
+		 * showed the sync cancel was not the only bad part, so take
+		 * the setter out entirely (it also writes the tCC debounce /
+		 * exit-state / CCOUT registers and re-arms the detach work)
+		 * while everything else in handle_disconnect stays.
+		 */
+		dev_info(chg->dev, "pr_swap setter skipped (isolation test 7) val=%d\n",
+			 val->intval);
+		rc = 0;
 		break;
 	case POWER_SUPPLY_PROP_PD_VOLTAGE_MAX:
 		rc = smblib_set_prop_pd_voltage_max(chg, val);
