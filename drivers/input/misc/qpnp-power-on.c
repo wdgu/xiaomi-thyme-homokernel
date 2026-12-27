@@ -2223,7 +2223,13 @@ static void qpnp_pon_dump_reset_regs(struct qpnp_pon *pon, bool sys_reset)
 		"PS_HOLD_RST_CTL",
 		"PS_HOLD_RST_CTL2",
 		"WD_RST_S2_CTL",
+		"WD_RST_S2_CTL2",
 		"SW_RST_S2_CTL",
+		"SW_RST_S2_CTL2",
+		"SW_RST_GO",
+		"PON_S3_SRC",
+		"PON_S3_DBC_CTL",
+		"PON_SMPL_CTL",
 		"PON_TRIGGER_EN",
 		"PON_RT_STS",
 		"XVDD_RB_SPARE",
@@ -2245,11 +2251,17 @@ static void qpnp_pon_dump_reset_regs(struct qpnp_pon *pon, bool sys_reset)
 	ctl_addr[0] = QPNP_PON_PS_HOLD_RST_CTL(pon);
 	ctl_addr[1] = QPNP_PON_PS_HOLD_RST_CTL2(pon);
 	ctl_addr[2] = QPNP_PON_WD_RST_S2_CTL(pon);
-	ctl_addr[3] = QPNP_PON_SW_RST_S2_CTL(pon);
-	ctl_addr[4] = QPNP_PON_TRIGGER_EN(pon);
-	ctl_addr[5] = QPNP_PON_RT_STS(pon);
-	ctl_addr[6] = QPNP_PON_XVDD_RB_SPARE(pon);
-	ctl_addr[7] = QPNP_PON_SOFT_RB_SPARE(pon);
+	ctl_addr[3] = QPNP_PON_WD_RST_S2_CTL2(pon);
+	ctl_addr[4] = QPNP_PON_SW_RST_S2_CTL(pon);
+	ctl_addr[5] = QPNP_PON_SW_RST_S2_CTL2(pon);
+	ctl_addr[6] = QPNP_PON_SW_RST_GO(pon);
+	ctl_addr[7] = QPNP_PON_S3_SRC(pon);
+	ctl_addr[8] = QPNP_PON_S3_DBC_CTL(pon);
+	ctl_addr[9] = QPNP_PON_SMPL_CTL(pon);
+	ctl_addr[10] = QPNP_PON_TRIGGER_EN(pon);
+	ctl_addr[11] = QPNP_PON_RT_STS(pon);
+	ctl_addr[12] = QPNP_PON_XVDD_RB_SPARE(pon);
+	ctl_addr[13] = QPNP_PON_SOFT_RB_SPARE(pon);
 
 	for (i = 0; i < ARRAY_SIZE(reason_addr); i++) {
 		if (qpnp_pon_read(pon, reason_addr[i], &val))
