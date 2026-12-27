@@ -1166,13 +1166,15 @@ static void phy_sig_received(struct usbpd *pd, enum pd_sig_type sig)
 	pd->hard_reset_recvd_time = ktime_get();
 
 	usbpd_err(&pd->dev, "hard reset received\n");
-	/* one of the USB events that immediately precedes the PS_HOLD reset */
-	mtdoops_snapshot();
 
+	/*
+	 * Do not call power_supply_set_property() from the PD PHY irq
+	 * thread: smb5 can hold its locks while waiting on something that
+	 * needs usbpd_wq, and handle_disconnect() on usbpd_wq may be in
+	 * pd_phy_close() waiting for this very thread.  Queue the work
+	 * instead; the state machine runs the same call from handle_hard_reset.
+	 */
 	usbpd_disable_cp(pd);
-
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PD_IN_HARD_RESET, &val);
 
 	kick_sm(pd, 0);
 }
@@ -3777,8 +3779,13 @@ static void handle_disconnect(struct usbpd *pd)
 	memset(&pd->received_pdos, 0, sizeof(pd->received_pdos));
 	rx_msg_cleanup(pd);
 
-	cancel_delayed_work(&pd->fixed_pdo_work);
-	cancel_delayed_work(&pd->pps_monitor_work);
+	/*
+	 * Sync cancel: both works run on other queues and use the fields we
+	 * are about to clear below (pdos, current_pr, ...).  A non-sync
+	 * cancel lets an in-flight work continue on a half-reset state.
+	 */
+	cancel_delayed_work_sync(&pd->fixed_pdo_work);
+	cancel_delayed_work_sync(&pd->pps_monitor_work);
 	if (pd->batt_2s) {
 		vote(pd->cp_slave_disable_votable, USBPD_VOTER, false, 0);
 		vote(pd->ffc_mode_dis_votable, USBPD_VOTER, false, 0);
