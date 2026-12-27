@@ -11254,19 +11254,7 @@ int smblib_set_prop_pr_swap_in_progress(struct smb_charger *chg,
 
 	/* check for cable removal during pr_swap */
 	if (!chg->pr_swap_in_progress) {
-		/*
-		 * ISOLATION TEST 6: do NOT wait for an in-flight
-		 * pr_swap_detach_work here.  This setter is called from
-		 * handle_disconnect() on usbpd_wq; cancel_delayed_work_sync()
-		 * waits for the work to finish, while the work takes the
-		 * smb5/dpdm/typec locks that the charger irq thread is
-		 * holding (and that thread waits on the PD state).  That is
-		 * the closed wait chain behind the hard lockup.  The work is
-		 * self-contained (reads one typec status, unregisters partner
-		 * if detached), so the non-sync variant is enough; a running
-		 * instance re-arms itself below anyway.
-		 */
-		cancel_delayed_work(&chg->pr_swap_detach_work);
+		cancel_delayed_work_sync(&chg->pr_swap_detach_work);
 		vote(chg->awake_votable, DETACH_DETECT_VOTER, true, 0);
 		schedule_delayed_work(&chg->pr_swap_detach_work,
 				msecs_to_jiffies(DETACH_DETECT_DELAY_MS));
