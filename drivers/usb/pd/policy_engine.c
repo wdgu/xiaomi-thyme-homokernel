@@ -3742,6 +3742,15 @@ static const struct usbpd_state_handler state_handlers[] = {
 static int usbpd_disconnect_set_prop(struct usbpd *pd, enum power_supply_property prop,
 				     const union power_supply_propval *val)
 {
+	/*
+	 * ISOLATION TEST 4: only the two properties that reset the typec
+	 * power role go to smb5 again (without them the role stays stale and
+	 * the next plug gets stuck, as seen in test 3).  The other five PD
+	 * state properties stay skipped.
+	 */
+	if (prop == POWER_SUPPLY_PROP_PR_SWAP ||
+	    prop == POWER_SUPPLY_PROP_TYPEC_POWER_ROLE)
+		return power_supply_set_property(pd->usb_psy, prop, val);
 	return 0;
 }
 
