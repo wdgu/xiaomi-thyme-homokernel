@@ -3738,6 +3738,17 @@ static void handle_disconnect(struct usbpd *pd)
 	union power_supply_propval pval;
 
 	qpnp_pon_breadcrumb(0x70);
+	/*
+	 * ISOLATION TEST 2: skip the whole disconnect sequence (state would
+	 * go stale until the next clean event).  Keeps the state machine and
+	 * data roles alive so MTP still works.
+	 */
+	{
+		static bool skip_disconnect = true;
+
+		if (skip_disconnect)
+			return;
+	}
 
 	if (pd->vconn_enabled) {
 		regulator_disable(pd->vconn);
@@ -3913,19 +3924,12 @@ static void usbpd_sm(struct work_struct *w)
 	unsigned long flags;
 
 	/*
-	 * ISOLATION TEST: do not run the PD state machine at all.  Typec
-	 * role detection and charging stay with smb5's own logic; no PD
-	 * negotiation, no data role (EXTCON_USB/HOST), no start_usb_*().
-	 * If the hard lockup disappears, the PD state machine is on the
-	 * critical path; if it persists, it is not.
+	 * ISOLATION TEST 2: the PD state machine runs again (so data roles /
+	 * MTP work), but handle_disconnect() is skipped.  Both crash traces
+	 * (MTP unplug and Debug Accessory attach) went through
+	 * handle_disconnect(); if the lockup is gone now, its body is the
+	 * culprit and we bisect it next.
 	 */
-	{
-		static bool pd_sm_disabled = true;
-
-		if (pd_sm_disabled)
-			return;
-	}
-
 	/*
 	usbpd_dbg(&pd->dev, "handle state %s\n",
 			usbpd_state_strings[pd->current_state]);
