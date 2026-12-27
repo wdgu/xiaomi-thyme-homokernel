@@ -4094,6 +4094,17 @@ static int usbpd_process_typec_mode(struct usbpd *pd,
 
 	case POWER_SUPPLY_TYPEC_SINK_DEBUG_ACCESSORY:
 		usbpd_info(&pd->dev, "Type-C Debug Accessory connected\n");
+		/*
+		 * A Debug Accessory is a source-side attach: the charger has
+		 * already switched to SRC mode and enabled OTG.  Leaving
+		 * current_pr at PR_NONE made usbpd_sm() take the disconnect
+		 * path (handle_disconnect) on the very next run, resetting the
+		 * PD state while OTG was on and leaving the machine wedged.
+		 * Treat it like the other source-role attaches.
+		 */
+		if (pd->current_pr == PR_SRC)
+			return 0;
+		pd->current_pr = PR_SRC;
 		break;
 	case POWER_SUPPLY_TYPEC_SINK_AUDIO_ADAPTER:
 		usbpd_info(&pd->dev, "Type-C Analog Audio Adapter connected\n");
