@@ -2852,20 +2852,6 @@ static void enter_state_snk_startup(struct usbpd *pd)
 	};
 	union power_supply_propval val = {0};
 
-	/*
-	 * ISOLATION TEST 10: on a sink attach (charger/power bank) do not
-	 * open the PD PHY and start PD discovery.  Charging still runs on the
-	 * charger's own default detection.  Phone-to-phone with test 9 was
-	 * stable; test 10 checks whether the power-bank attach crash is in
-	 * this sink startup/PD discovery path.
-	 */
-	{
-		static bool skip_snk_startup = true;
-
-		if (skip_snk_startup)
-			return;
-	}
-
 	if (pd->current_dr == DR_NONE || pd->current_dr == DR_UFP) {
 		pd->current_dr = DR_UFP;
 
@@ -2896,8 +2882,20 @@ static void enter_state_snk_startup(struct usbpd *pd)
 
 	pd->current_voltage = pd->requested_voltage = 5000000;
 	val.intval = pd->requested_voltage; /* set max range to 5V */
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PD_VOLTAGE_MAX, &val);
+	/*
+	 * ISOLATION TEST 11: SNK startup runs again (PD PHY opens, PD
+	 * discovery/negotiation), but the PD_VOLTAGE_MAX property set into
+	 * smb5 is skipped.  Test 10 was stable with SNK startup skipped, so
+	 * the sink startup body is the crash zone; this is the only smb5
+	 * write in it.
+	 */
+	{
+		static bool skip_snk_voltage_max = true;
+
+		if (!skip_snk_voltage_max)
+			power_supply_set_property(pd->usb_psy,
+					POWER_SUPPLY_PROP_PD_VOLTAGE_MAX, &val);
+	}
 
 	if (!pd->vbus_present) {
 		pd->current_state = PE_SNK_DISCOVERY;
