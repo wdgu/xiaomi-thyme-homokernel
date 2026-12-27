@@ -3732,23 +3732,25 @@ static const struct usbpd_state_handler state_handlers[] = {
 	[PE_VCS_WAIT_FOR_VCONN] = {NULL, handle_state_vcs_wait_for_vconn},
 };
 
+/*
+ * ISOLATION TEST 3: disconnect cleanup runs, but the calls into smb5
+ * (power_supply_set_property on us_psy) are skipped.  Those are the
+ * cross-protocol lock hand-offs (usbpd_wq -> smb5 -> votable/regmap)
+ * suspected of completing an AB-BA with the charger irq / psy_changed
+ * notification path.
+ */
+static int usbpd_disconnect_set_prop(struct usbpd *pd, enum power_supply_property prop,
+				     const union power_supply_propval *val)
+{
+	return 0;
+}
+
 static void handle_disconnect(struct usbpd *pd)
 {
 	union power_supply_propval val = {0};
 	union power_supply_propval pval;
 
 	qpnp_pon_breadcrumb(0x70);
-	/*
-	 * ISOLATION TEST 2: skip the whole disconnect sequence (state would
-	 * go stale until the next clean event).  Keeps the state machine and
-	 * data roles alive so MTP still works.
-	 */
-	{
-		static bool skip_disconnect = true;
-
-		if (skip_disconnect)
-			return;
-	}
 
 	if (pd->vconn_enabled) {
 		regulator_disable(pd->vconn);
@@ -3803,22 +3805,17 @@ static void handle_disconnect(struct usbpd *pd)
 		vote(pd->passthrough_dis_votable, USBPD_VOTER, false, 0);
 	}
 
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PD_IN_HARD_RESET, &val);
+	usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_PD_IN_HARD_RESET, &val);
 
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED,
-			&val);
+	usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PD_ACTIVE, &val);
+	usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_PD_ACTIVE, &val);
 
 	if (pd->vbus_enabled) {
 		regulator_disable(pd->vbus);
 		pd->vbus_enabled = false;
 		val.intval = 1;
-		power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_TYPEC_BOOST_OTG_DISABLE, &val);
+		usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_TYPEC_BOOST_OTG_DISABLE, &val);
 	}
 
 	usbpd_disable_cp(pd);
@@ -3837,8 +3834,7 @@ static void handle_disconnect(struct usbpd *pd)
 			(ERROR_RECOVERY_TIME + 5) * USEC_PER_MSEC);
 
 	val.intval = 0;
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PR_SWAP, &val);
+	usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_PR_SWAP, &val);
 
 	/* set due to dual_role class "mode" change */
 	if (pd->forced_pr != POWER_SUPPLY_TYPEC_PR_NONE)
@@ -3847,8 +3843,7 @@ static void handle_disconnect(struct usbpd *pd)
 		/* Set CC back to DRP toggle */
 		val.intval = POWER_SUPPLY_TYPEC_PR_DUAL;
 
-	power_supply_set_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_TYPEC_POWER_ROLE, &val);
+	usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_TYPEC_POWER_ROLE, &val);
 	pd->forced_pr = POWER_SUPPLY_TYPEC_PR_NONE;
 
 	pd->current_state = PE_UNKNOWN;
@@ -3867,8 +3862,7 @@ static void handle_disconnect(struct usbpd *pd)
 
 		if (pd->usb_psy) {
 			pval.intval = pd->has_dp;
-			power_supply_set_property(pd->usb_psy,
-					POWER_SUPPLY_PROP_HAS_DP, &pval);
+			usbpd_disconnect_set_prop(pd, POWER_SUPPLY_PROP_HAS_DP, &pval);
 		}
 	}
 }
