@@ -808,8 +808,9 @@ static int dwc3_msm_ep_queue(struct usb_ep *ep,
 	 */
 	spin_lock_irqsave(&dwc->lock, flags);
 	if (!dwc->pullups_connected) {
-		dev_err(mdwc->dev, "%s: No Pullup\n", __func__);
 		spin_unlock_irqrestore(&dwc->lock, flags);
+		/* never printk under dwc->lock: logbuf_lock vs this lock */
+		dev_err(mdwc->dev, "%s: No Pullup\n", __func__);
 		return -ESHUTDOWN;
 	}
 
@@ -1701,10 +1702,10 @@ int msm_ep_config(struct usb_ep *ep, struct usb_request *request)
 	spin_lock_irqsave(&dwc->lock, flags);
 	/* Save original ep ops for future restore*/
 	if (mdwc->original_ep_ops[dep->number]) {
+		spin_unlock_irqrestore(&dwc->lock, flags);
 		dev_err(mdwc->dev,
 			"ep [%s,%d] already configured as msm endpoint\n",
 			ep->name, dep->number);
-		spin_unlock_irqrestore(&dwc->lock, flags);
 		return -EPERM;
 	}
 	mdwc->original_ep_ops[dep->number] = ep->ops;
@@ -1770,10 +1771,10 @@ int msm_ep_unconfig(struct usb_ep *ep)
 	spin_lock_irqsave(&dwc->lock, flags);
 	/* Restore original ep ops */
 	if (!mdwc->original_ep_ops[dep->number]) {
+		spin_unlock_irqrestore(&dwc->lock, flags);
 		dev_err(mdwc->dev,
 			"ep [%s,%d] was not configured as msm endpoint\n",
 			ep->name, dep->number);
-		spin_unlock_irqrestore(&dwc->lock, flags);
 		return -EINVAL;
 	}
 	old_ep_ops = (struct usb_ep_ops	*)ep->ops;
@@ -2631,8 +2632,15 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool enable_wakeup)
 	if (work_busy(&dwc->bh_work))
 		dbg_event(0xFF, "pend evt", 0);
 
-	/* disable power event irq, hs and ss phy irq is used as wake up src */
-	disable_irq_nosync(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
+	/*
+	 * disable power event irq, hs and ss phy irq is used as wake up src.
+	 * Use disable_irq() rather than disable_irq_nosync(): the threaded
+	 * handler reads the DWC3 registers (dwc3_pwr_event_handler) and
+	 * clocks/GDSC are about to be turned off below.  nosync could let an
+	 * in-flight handler touch the core after it was powered down.
+	 * dwc3_msm_suspend() runs in process context and can sleep.
+	 */
+	disable_irq(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
 
 	dwc3_set_phy_speed_flags(mdwc);
 	/* Suspend HS PHY */
@@ -2863,7 +2871,7 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 	 * is used as wakeup interrupt.
 	 */
 	if (mdwc->lpm_flags & MDWC3_USE_PWR_EVENT_IRQ_FOR_WAKEUP) {
-		disable_irq_nosync(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
+		disable_irq(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
 		dwc3_msm_set_pwr_events(mdwc, false);
 		mdwc->lpm_flags &= ~MDWC3_USE_PWR_EVENT_IRQ_FOR_WAKEUP;
 	}
