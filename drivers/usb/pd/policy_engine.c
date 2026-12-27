@@ -3913,6 +3913,20 @@ static void usbpd_sm(struct work_struct *w)
 	unsigned long flags;
 
 	/*
+	 * ISOLATION TEST: do not run the PD state machine at all.  Typec
+	 * role detection and charging stay with smb5's own logic; no PD
+	 * negotiation, no data role (EXTCON_USB/HOST), no start_usb_*().
+	 * If the hard lockup disappears, the PD state machine is on the
+	 * critical path; if it persists, it is not.
+	 */
+	{
+		static bool pd_sm_disabled = true;
+
+		if (pd_sm_disabled)
+			return;
+	}
+
+	/*
 	usbpd_dbg(&pd->dev, "handle state %s\n",
 			usbpd_state_strings[pd->current_state]);
 	*/
