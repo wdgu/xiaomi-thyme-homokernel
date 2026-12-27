@@ -3760,11 +3760,14 @@ static int usbpd_disconnect_set_prop(struct usbpd *pd, enum power_supply_propert
 	 * state properties stay skipped.
 	 */
 	/*
-	 * ISOLATION TEST 8: complement of test 5.  PR_SWAP is skipped,
-	 * the other six properties go to smb5 again.
+	 * ISOLATION TEST 14: let all seven disconnect properties reach
+	 * smb5 again (PR_SWAP included).  Skipping PR_SWAP left
+	 * chg->pr_swap_in_progress set after a phone-to-phone session; the
+	 * next attach (power bank) then ran the smb5 paths with
+	 * pr_swap_in_progress still true - the state conflict seen after
+	 * test 9/10.  Tests 4..8 crashed before the extcon blocking-sync
+	 * fix (test 9) existed; retry now that it is deferred to a work.
 	 */
-	if (prop == POWER_SUPPLY_PROP_PR_SWAP)
-		return 0;
 	return power_supply_set_property(pd->usb_psy, prop, val);
 }
 
