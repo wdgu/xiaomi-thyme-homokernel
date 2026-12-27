@@ -1819,6 +1819,7 @@ EXPORT_SYMBOL(msm_ep_unconfig);
 #endif /* (CONFIG_USB_DWC3_GADGET) || (CONFIG_USB_DWC3_DUAL_ROLE) */
 
 static void dwc3_resume_work(struct work_struct *w);
+static void dwc3_usb_blocksync_work(struct work_struct *w);
 
 static void dwc3_restart_usb_work(struct work_struct *w)
 {
