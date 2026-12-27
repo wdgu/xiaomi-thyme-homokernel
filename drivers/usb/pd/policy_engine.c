@@ -2877,25 +2877,24 @@ static void enter_state_snk_startup(struct usbpd *pd)
 				&pd->partner_desc);
 	}
 
-	if (usbpd_startup_common(pd, &phy_params))
-		return;
+	/*
+	 * ISOLATION TEST 12: SNK startup runs with its data/power role part,
+	 * but usbpd_startup_common() (pd_phy_open + initial PD state setup)
+	 * is skipped.
+	 */
+	{
+		static bool skip_snk_phy = true;
+
+		if (!skip_snk_phy) {
+			if (usbpd_startup_common(pd, &phy_params))
+				return;
+		}
+	}
 
 	pd->current_voltage = pd->requested_voltage = 5000000;
 	val.intval = pd->requested_voltage; /* set max range to 5V */
-	/*
-	 * ISOLATION TEST 11: SNK startup runs again (PD PHY opens, PD
-	 * discovery/negotiation), but the PD_VOLTAGE_MAX property set into
-	 * smb5 is skipped.  Test 10 was stable with SNK startup skipped, so
-	 * the sink startup body is the crash zone; this is the only smb5
-	 * write in it.
-	 */
-	{
-		static bool skip_snk_voltage_max = true;
-
-		if (!skip_snk_voltage_max)
-			power_supply_set_property(pd->usb_psy,
-					POWER_SUPPLY_PROP_PD_VOLTAGE_MAX, &val);
-	}
+	power_supply_set_property(pd->usb_psy,
+			POWER_SUPPLY_PROP_PD_VOLTAGE_MAX, &val);
 
 	if (!pd->vbus_present) {
 		pd->current_state = PE_SNK_DISCOVERY;
