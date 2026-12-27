@@ -3748,8 +3748,9 @@ static int usbpd_disconnect_set_prop(struct usbpd *pd, enum power_supply_propert
 	 * the next plug gets stuck, as seen in test 3).  The other five PD
 	 * state properties stay skipped.
 	 */
-	if (prop == POWER_SUPPLY_PROP_PR_SWAP ||
-	    prop == POWER_SUPPLY_PROP_TYPEC_POWER_ROLE)
+	/* ISOLATION TEST 5: only PR_SWAP goes to smb5; TYPEC_POWER_ROLE
+	 * stays skipped. */
+	if (prop == POWER_SUPPLY_PROP_PR_SWAP)
 		return power_supply_set_property(pd->usb_psy, prop, val);
 	return 0;
 }
