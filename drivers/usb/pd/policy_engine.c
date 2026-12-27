@@ -2852,6 +2852,20 @@ static void enter_state_snk_startup(struct usbpd *pd)
 	};
 	union power_supply_propval val = {0};
 
+	/*
+	 * ISOLATION TEST 10: on a sink attach (charger/power bank) do not
+	 * open the PD PHY and start PD discovery.  Charging still runs on the
+	 * charger's own default detection.  Phone-to-phone with test 9 was
+	 * stable; test 10 checks whether the power-bank attach crash is in
+	 * this sink startup/PD discovery path.
+	 */
+	{
+		static bool skip_snk_startup = true;
+
+		if (skip_snk_startup)
+			return;
+	}
+
 	if (pd->current_dr == DR_NONE || pd->current_dr == DR_UFP) {
 		pd->current_dr = DR_UFP;
 
