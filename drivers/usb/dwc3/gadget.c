@@ -2502,7 +2502,11 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	}
 	spin_unlock_irqrestore(&dwc->lock, flags);
 
-	pm_runtime_get_sync(dwc->dev);
+	ret = pm_runtime_get_sync(dwc->dev);
+	if (ret < 0) {
+		pm_runtime_put_noidle(dwc->dev);
+		return ret;
+	}
 	dbg_event(0xFF, "Pullup gsync",
 		atomic_read(&dwc->dev->power.usage_count));
 
@@ -2539,8 +2543,10 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 
 	if (is_on) {
 		ret = dwc3_device_core_soft_reset(dwc);
-		if (ret != 0)
-			goto done;
+		if (ret) {
+			dwc->pullups_connected = false;
+			goto out_irq;
+		}
 	}
 
 	spin_lock_irqsave(&dwc->lock, flags);
@@ -2568,9 +2574,8 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 		dwc3_notify_event(dwc, DWC3_CONTROLLER_ERROR_EVENT, 0);
 		dwc3_notify_event(dwc, DWC3_CONTROLLER_NOTIFY_CLEAR_DB, 0);
 	}
+out_irq:
 	enable_irq(dwc->irq);
-
-done:
 	pm_runtime_mark_last_busy(dwc->dev);
 	pm_runtime_put_autosuspend(dwc->dev);
 	dbg_event(0xFF, "Pullup put",

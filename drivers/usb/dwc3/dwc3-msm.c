@@ -3669,13 +3669,23 @@ static DEVICE_ATTR_RW(speed);
 static ssize_t super_speed_show(struct device *dev, struct device_attribute *attr,
 				char *buf)
 {
-	int ret=0;
 	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
+	struct dwc3 *dwc = platform_get_drvdata(mdwc->dwc3);
+	enum usb_device_speed speed = USB_SPEED_UNKNOWN;
 
-	ret = dwc3_msm_is_superspeed(mdwc);
-	pr_err("super speed value: %d \n",ret);
-	return snprintf(buf, PAGE_SIZE, "%s\n",
-			ret ? "true" : "false");
+	/*
+	 * A userspace speed query can race disconnect and clock gating.
+	 * Use the negotiated speed, never DSTS or PORTSC on an idle core.
+	 */
+	if (dwc && dwc->max_hw_supp_speed >= USB_SPEED_SUPER) {
+		if (READ_ONCE(mdwc->in_host_mode))
+			speed = READ_ONCE(mdwc->max_rh_port_speed);
+		else if (READ_ONCE(mdwc->in_device_mode))
+			speed = READ_ONCE(dwc->gadget.speed);
+	}
+
+	return scnprintf(buf, PAGE_SIZE, "%s\n",
+			 speed >= USB_SPEED_SUPER ? "true" : "false");
 }
 
 static ssize_t super_speed_store(struct device *dev, struct device_attribute *attr,
@@ -4268,6 +4278,7 @@ static int dwc3_msm_remove(struct platform_device *pdev)
 	struct dwc3 *dwc = platform_get_drvdata(mdwc->dwc3);
 	int ret_pm;
 
+	device_remove_file(&pdev->dev, &dev_attr_super_speed);
 	device_remove_file(&pdev->dev, &dev_attr_mode);
 	device_remove_file(&pdev->dev, &dev_attr_usb_data_enabled);
 

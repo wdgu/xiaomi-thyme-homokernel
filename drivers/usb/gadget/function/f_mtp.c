@@ -1563,11 +1563,13 @@ static int mtp_function_set_alt(struct usb_function *f,
 static void mtp_function_disable(struct usb_function *f)
 {
 	struct mtp_dev	*dev = func_to_mtp(f);
+	unsigned long flags;
 
 	mtp_log("\n");
-	spin_lock_irq(&dev->lock);
+	/* reset_config() can call us with the composite lock and IRQs off. */
+	spin_lock_irqsave(&dev->lock, flags);
 	dev->state = STATE_OFFLINE;
-	spin_unlock_irq(&dev->lock);
+	spin_unlock_irqrestore(&dev->lock, flags);
 	usb_ep_disable(dev->ep_in);
 	usb_ep_disable(dev->ep_out);
 	usb_ep_disable(dev->ep_intr);
