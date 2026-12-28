@@ -27,6 +27,9 @@
 #include <linux/notifier.h>
 #include <linux/suspend.h>
 #include <linux/slab.h>
+#if defined(CONFIG_MACH_XIAOMI_THYME) && IS_BUILTIN(CONFIG_DRM)
+#include <drm/drm_notifier_mi.h>
+#endif
 
 /*
  * struct wakeup_irq_node - stores data and relationships for IRQs logged as
@@ -68,6 +71,117 @@ static ktime_t last_monotime; /* monotonic time before last suspend */
 static ktime_t curr_monotime; /* monotonic time after last suspend */
 static ktime_t last_stime; /* monotonic boottime offset before last suspend */
 static ktime_t curr_stime; /* monotonic boottime offset after last suspend */
+
+#if defined(CONFIG_MACH_XIAOMI_THYME) && IS_BUILTIN(CONFIG_DRM)
+/* Retain the last full screen-off interval, including AOD. No timers. */
+struct panel_sleep_stats {
+	ktime_t boot, mono;
+	s64 elapsed_ms, sleep_ms, longest_ms;
+	unsigned int resumes, aborts, short_sleeps;
+	bool active;
+};
+
+static struct panel_sleep_stats panel_now, panel_last, panel_longest;
+
+static void panel_elapsed(struct panel_sleep_stats *stats)
+{
+	ktime_t awake = ktime_sub(ktime_get(), stats->mono);
+	ktime_t total = ktime_sub(ktime_get_boottime(), stats->boot);
+
+	stats->elapsed_ms = ktime_to_ms(total);
+	stats->sleep_ms = max_t(s64, 0, ktime_to_ms(ktime_sub(total, awake)));
+}
+
+static int panel_sleep_event(struct notifier_block *nb, unsigned long event,
+			     void *data)
+{
+	struct mi_drm_notifier *ev = data;
+	unsigned long flags;
+	int mode;
+	bool off;
+
+	if (event != MI_DRM_EVENT_BLANK || !ev || !ev->data ||
+	    ev->id != MSM_DRM_PRIMARY_DISPLAY)
+		return NOTIFY_DONE;
+	mode = *(int *)ev->data;
+	if (mode < MI_DRM_BLANK_UNBLANK || mode > MI_DRM_BLANK_POWERDOWN)
+		return NOTIFY_DONE;
+	off = mode != MI_DRM_BLANK_UNBLANK;
+
+	spin_lock_irqsave(&wakeup_reason_lock, flags);
+	if (off && !panel_now.active) {
+		memset(&panel_now, 0, sizeof(panel_now));
+		panel_now.boot = ktime_get_boottime();
+		panel_now.mono = ktime_get();
+		panel_now.active = true;
+	} else if (!off && panel_now.active) {
+		panel_elapsed(&panel_now);
+		panel_now.active = false;
+		panel_last = panel_now;
+		if (panel_last.elapsed_ms > panel_longest.elapsed_ms)
+			panel_longest = panel_last;
+	}
+	spin_unlock_irqrestore(&wakeup_reason_lock, flags);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block panel_sleep_nb = {
+	.notifier_call = panel_sleep_event,
+};
+
+static void panel_sleep_account(void)
+{
+	s64 ms;
+
+	if (!panel_now.active)
+		return;
+	if (suspend_abort) {
+		panel_now.aborts++;
+		return;
+	}
+	ms = ktime_to_ms(ktime_sub(ktime_sub(curr_stime, last_stime),
+				  ktime_sub(curr_monotime, last_monotime)));
+	if (ms <= 0)
+		return;
+	panel_now.resumes++;
+	if (ms < 1000)
+		panel_now.short_sleeps++;
+	panel_now.longest_ms = max(panel_now.longest_ms, ms);
+}
+
+static ssize_t panel_sleep_show(struct kobject *obj,
+				struct kobj_attribute *attr, char *buf)
+{
+	struct panel_sleep_stats stats[3];
+	static const char * const names[] = { "active", "last", "longest" };
+	unsigned long flags;
+	unsigned int i;
+	ssize_t n = 0;
+
+	spin_lock_irqsave(&wakeup_reason_lock, flags);
+	stats[0] = panel_now;
+	if (stats[0].active)
+		panel_elapsed(&stats[0]);
+	stats[1] = panel_last;
+	stats[2] = panel_longest;
+	spin_unlock_irqrestore(&wakeup_reason_lock, flags);
+
+	for (i = 0; i < ARRAY_SIZE(stats); i++) {
+		struct panel_sleep_stats *st = &stats[i];
+
+		if ((!i && !st->active) || !st->elapsed_ms)
+			continue;
+		n += scnprintf(buf + n, PAGE_SIZE - n,
+			"%s start_ms=%lld off_ms=%lld sleep_ms=%lld awake_ms=%lld resumes=%u aborts=%u short_lt_1s=%u max_sleep_ms=%lld\n",
+			names[i], ktime_to_ms(st->boot), st->elapsed_ms,
+			st->sleep_ms, st->elapsed_ms - st->sleep_ms,
+			st->resumes, st->aborts, st->short_sleeps, st->longest_ms);
+	}
+	return n;
+}
+
+static struct kobj_attribute panel_sleep = __ATTR_RO(panel_sleep);
+#endif
 
 static void init_node(struct wakeup_irq_node *p, int irq)
 {
@@ -264,6 +378,9 @@ static void print_wakeup_sources(void)
 	spin_lock_irqsave(&wakeup_reason_lock, flags);
 
 	capture_reasons = false;
+#if defined(CONFIG_MACH_XIAOMI_THYME) && IS_BUILTIN(CONFIG_DRM)
+	panel_sleep_account();
+#endif
 
 	if (suspend_abort) {
 		abort_log[abort_head].boottime_ms = ktime_to_ms(curr_stime);
@@ -376,6 +493,9 @@ static struct attribute *attrs[] = {
 	&resume_reason.attr,
 	&suspend_time.attr,
 	&abort_history.attr,
+#if defined(CONFIG_MACH_XIAOMI_THYME) && IS_BUILTIN(CONFIG_DRM)
+	&panel_sleep.attr,
+#endif
 	NULL,
 };
 static struct attribute_group attr_group = {
@@ -435,6 +555,10 @@ static int __init wakeup_reason_init(void)
 	if (!wakeup_irq_nodes_cache)
 		goto fail_remove_group;
 
+#if defined(CONFIG_MACH_XIAOMI_THYME) && IS_BUILTIN(CONFIG_DRM)
+	if (mi_drm_register_client(&panel_sleep_nb))
+		pr_warn("wakeup_reason: panel sleep tracking unavailable\n");
+#endif
 	return 0;
 
 fail_remove_group:

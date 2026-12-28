@@ -245,7 +245,9 @@ static int boost_adjust_notify(struct notifier_block *nb, unsigned long val,
 			 cpu, policy->min);
 		pr_debug("CPU%u boost min: %u kHz\n", cpu, ib_min);
 
-		cpufreq_verify_within_limits(policy, ib_min, UINT_MAX);
+		/* A boost must not raise an existing policy/thermal ceiling. */
+		cpufreq_verify_within_limits(policy, min(ib_min, policy->max),
+					     policy->max);
 
 		pr_debug("CPU%u policy min after boost: %u kHz\n",
 			 cpu, policy->min);
@@ -297,6 +299,7 @@ static struct {
 	int saved;
 } bb_ui_saved[BBG_UI_MAX_SAVED];
 static int bb_ui_nr;
+static unsigned long bb_ui_rescan;
 
 static bool bb_ui_comm_matches(const struct task_struct *p)
 {
@@ -334,34 +337,47 @@ static bool bb_ui_thread_matches(struct task_struct *p, struct task_struct *t)
 static void bb_ui_nice_boost(void)
 {
 	struct task_struct *p, *t;
-	int i, n;
+	int i, n, first = bb_ui_nr;
 
-	/* Rescan every time: a render or animation thread may be new. */
+	/* Reuse the current batch during back-to-back gestures. */
+	if (first && time_before(jiffies, bb_ui_rescan))
+		return;
+	bb_ui_rescan = jiffies + msecs_to_jiffies(300);
+
 	rcu_read_lock();
-	for_each_process_thread(p, t) {
-		if (bb_ui_nr >= BBG_UI_MAX_SAVED)
-			break;
-		if (t->flags & PF_KTHREAD)
+	for_each_process(p) {
+		/* Match each process once, not once per binder/worker thread. */
+		if ((p->flags & PF_KTHREAD) || !bb_ui_comm_matches(p))
 			continue;
-		if (!bb_ui_comm_matches(p))
-			continue;
-		if (!bb_ui_thread_matches(p, t))
-			continue;
-		for (n = 0; n < bb_ui_nr; n++)
-			if (bb_ui_saved[n].task == t)
-				break;
-		if (n < bb_ui_nr)
-			continue;
+		for_each_thread(p, t) {
+			int nice;
 
-		get_task_struct(t);
-		bb_ui_saved[bb_ui_nr].task = t;
-		bb_ui_saved[bb_ui_nr].saved = task_nice(t);
-		bb_ui_nr++;
+			if (bb_ui_nr >= BBG_UI_MAX_SAVED)
+				goto done;
+			if ((t->flags & PF_EXITING) || !bb_ui_thread_matches(p, t))
+				continue;
+			nice = task_nice(t);
+			if (nice <= BBG_UI_NICE)
+				continue;
+			for (n = 0; n < first; n++)
+				if (bb_ui_saved[n].task == t)
+					break;
+			if (n != first)
+				continue;
+			get_task_struct(t);
+			bb_ui_saved[bb_ui_nr].task = t;
+			bb_ui_saved[bb_ui_nr++].saved = nice;
+		}
 	}
+done:
 	rcu_read_unlock();
 
-	for (i = 0; i < bb_ui_nr; i++)
-		set_user_nice(bb_ui_saved[i].task, BBG_UI_NICE);
+	/* Respect priority changes made by Android during the boost. */
+	for (i = first; i < bb_ui_nr; i++) {
+		t = bb_ui_saved[i].task;
+		if (!(t->flags & PF_EXITING) && task_nice(t) == bb_ui_saved[i].saved)
+			set_user_nice(t, BBG_UI_NICE);
+	}
 }
 
 static void bb_ui_nice_restore(void)
@@ -450,6 +466,7 @@ static unsigned int input_boost_cluster_floor(unsigned int cpu,
 static void do_input_boost(struct work_struct *work)
 {
 	bool wake = work == &powerkey_boost_work;
+	bool changed = false;
 	unsigned int i, boost_ms, type, freqs[NR_CPUS];
 
 	if (!wake && READ_ONCE(panel_blank))
@@ -469,12 +486,20 @@ static void do_input_boost(struct work_struct *work)
 			freqs[i] = READ_ONCE(per_cpu(sync_info, i).input_boost_freq);
 	}
 
+	/* A renewal with unchanged floors only needs to extend the timer. */
 	get_online_cpus();
-	for_each_possible_cpu(i)
-		WRITE_ONCE(per_cpu(sync_info, i).input_boost_min,
-			   input_boost_cluster_floor(i, freqs));
+	for_each_possible_cpu(i) {
+		unsigned int floor = input_boost_cluster_floor(i, freqs);
+		struct cpu_sync *info = &per_cpu(sync_info, i);
+
+		if (READ_ONCE(info->input_boost_min) == floor)
+			continue;
+		WRITE_ONCE(info->input_boost_min, floor);
+		changed = true;
+	}
 	put_online_cpus();
-	update_policy_online();
+	if (changed)
+		update_policy_online();
 	set_input_sched_boost(type);
 	if (!wake)
 		bb_ui_nice_boost();

@@ -178,7 +178,7 @@ static void pmo_configure_vdev_suspend_params(
 	uint8_t vdev_id;
 	enum QDF_OPMODE opmode = pmo_core_get_vdev_op_mode(vdev);
 	struct pmo_psoc_cfg *psoc_cfg = &vdev_ctx->pmo_psoc_ctx->psoc_cfg;
-	uint8_t  ito_repeat_count_value = 0;
+	u32 ito_repeat_count_value;
 	uint32_t non_wow_inactivity_time, wow_inactivity_time;
 
 	pmo_enter();
@@ -196,6 +196,8 @@ static void pmo_configure_vdev_suspend_params(
 
 	non_wow_inactivity_time = psoc_cfg->ps_data_inactivity_timeout;
 	wow_inactivity_time = psoc_cfg->wow_data_inactivity_timeout;
+	if (!wow_inactivity_time || !psoc_cfg->ito_repeat_count)
+		return;
 	/*
 	 * To keep ito repeat count same in wow mode as in non wow mode,
 	 * modulating ito repeat count value.
@@ -203,10 +205,13 @@ static void pmo_configure_vdev_suspend_params(
 	ito_repeat_count_value = (non_wow_inactivity_time /
 				  wow_inactivity_time) *
 					psoc_cfg->ito_repeat_count;
-	if (ito_repeat_count_value)
-		ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
-					pmo_sta_ps_param_ito_repeat_count,
-					psoc_cfg->wow_data_inactivity_timeout);
+	if (!ito_repeat_count_value)
+		return;
+
+	/* The firmware expects a count, not the timeout in milliseconds. */
+	ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
+					     pmo_sta_ps_param_ito_repeat_count,
+					     ito_repeat_count_value);
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		pmo_err("Failed to Set ito repeat count vdevId %d",
 			vdev_id);
@@ -236,6 +241,14 @@ static void pmo_configure_vdev_resume_params(
 	if (QDF_IS_STATUS_ERROR(ret)) {
 		pmo_debug("Failed to Set inactivity timeout vdevId %d",
 			  vdev_id);
+	}
+
+	if (psoc_cfg->ito_repeat_count) {
+		ret = pmo_tgt_send_vdev_sta_ps_param(vdev,
+						     pmo_sta_ps_param_ito_repeat_count,
+						     psoc_cfg->ito_repeat_count);
+		if (QDF_IS_STATUS_ERROR(ret))
+			pmo_err("Failed to restore ITO count vdevId %d", vdev_id);
 	}
 
 	pmo_exit();

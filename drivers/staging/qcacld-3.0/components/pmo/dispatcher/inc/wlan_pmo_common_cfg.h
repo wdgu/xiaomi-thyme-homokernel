@@ -407,7 +407,7 @@
  * g_wow_data_inactivity_timeout - Data activity timeout in wow mode.
  * @Min: 1
  * @Max: 255
- * @Default: 50
+ * @Default: 35 on thyme, 50 elsewhere
  *
  * This ini is used to set data inactivity timeout in wow mode.
  *
@@ -417,11 +417,17 @@
  *
  * </ini>
  */
+/* Shorten only the suspended STA tail, not the interactive timeout. */
+#ifdef CONFIG_MACH_XIAOMI_THYME
+#define PMO_WOW_IDLE_DEFAULT_MS 35
+#else
+#define PMO_WOW_IDLE_DEFAULT_MS 50
+#endif
 #define CFG_PMO_WOW_DATA_INACTIVITY_TIMEOUT CFG_INI_UINT( \
 		"g_wow_data_inactivity_timeout", \
 		1, \
 		255, \
-		50, \
+		PMO_WOW_IDLE_DEFAULT_MS, \
 		CFG_VALUE_OR_DEFAULT, \
 		"Data activity timeout in wow mode")
 /*
