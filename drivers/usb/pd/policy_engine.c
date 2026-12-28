@@ -2905,6 +2905,20 @@ static void enter_state_snk_startup(struct usbpd *pd)
 
 static void handle_state_snk_startup(struct usbpd *pd, struct rx_msg *rx_msg)
 {
+	/*
+	 * ISOLATION TEST 18: after the PD PHY is open (enter_state_snk_startup
+	 * already ran usbpd_startup_common), do NOT go into the PD message /
+	 * SNK capability request states.  Tests 16/17 (dropping messages)
+	 * froze the whole USBPD stack; this keeps the PHY-open side and
+	 * leaves the negotiation state machine idle.
+	 */
+	{
+		static bool skip_snk_negotiation = true;
+
+		if (skip_snk_negotiation)
+			return;
+	}
+
 	usbpd_set_state(pd, PE_SNK_STARTUP);
 }
 
