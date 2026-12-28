@@ -2878,18 +2878,14 @@ static void enter_state_snk_startup(struct usbpd *pd)
 	}
 
 	/*
-	 * ISOLATION TEST 12: SNK startup runs with its data/power role part,
-	 * but usbpd_startup_common() (pd_phy_open + initial PD state setup)
-	 * is skipped.
+	 * test 15: SNK startup includes usbpd_startup_common() again (PD PHY
+	 * opens, PD negotiation works -> fast charging).  Tests 4-8 that
+	 * blamed this path ran before the extcon blocking-sync deferral and
+	 * the sync disable_irq; with those two in place this is the first
+	 * attempt at the full sink path.
 	 */
-	{
-		static bool skip_snk_phy = true;
-
-		if (!skip_snk_phy) {
-			if (usbpd_startup_common(pd, &phy_params))
-				return;
-		}
-	}
+	if (usbpd_startup_common(pd, &phy_params))
+		return;
 
 	pd->current_voltage = pd->requested_voltage = 5000000;
 	val.intval = pd->requested_voltage; /* set max range to 5V */
