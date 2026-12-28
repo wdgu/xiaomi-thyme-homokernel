@@ -393,6 +393,11 @@ struct usbpd {
 	struct workqueue_struct	*wq;
 	struct work_struct	sm_work;
 	struct work_struct	start_periph_work;
+	struct delayed_work	data_attach_work;
+	bool			data_stopping;
+	bool			data_pending;
+	u32			data_epoch;
+	unsigned long		data_deadline;
 	struct work_struct	disable_active_work;
 	struct delayed_work	src_check_work;
 	struct work_struct	pdo_work;
@@ -628,8 +633,23 @@ static inline void start_usb_host(struct usbpd *pd, bool ss)
 	}
 }
 
+/* Only debounce assertion, never delay removal or PD negotiation. */
+#define USBPD_DATA_SETTLE_MS 350
+
+static void usbpd_cancel_attach(struct usbpd *pd)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&pd->rx_lock, flags);
+	pd->data_epoch++;
+	pd->data_pending = false;
+	cancel_delayed_work(&pd->data_attach_work);
+	spin_unlock_irqrestore(&pd->rx_lock, flags);
+}
+
 static inline void stop_usb_peripheral(struct usbpd *pd)
 {
+	usbpd_cancel_attach(pd);
 	extcon_set_state_sync(pd->extcon, EXTCON_USB, 0);
 }
 
@@ -664,14 +684,125 @@ static inline void start_usb_peripheral(struct usbpd *pd)
 	extcon_set_state_sync(pd->extcon, EXTCON_USB, 1);
 }
 
+static bool usbpd_data_source(struct usbpd *pd)
+{
+	u32 first = pd->received_pdos[0];
+
+	/* Some multi-voltage power banks advertise USB_COMM as well. */
+	return pd->peer_usb_comm && pd->in_explicit_contract &&
+		pd->current_state == PE_SNK_READY && pd->selected_pdo == 1 &&
+		pd->current_voltage == 5000000 && !pd->received_pdos[1] &&
+		PD_SRC_PDO_TYPE(first) == PD_SRC_PDO_TYPE_FIXED &&
+		PD_SRC_PDO_FIXED_VOLTAGE(first) == 100;
+}
+
+static bool usbpd_data_type(int type)
+{
+	return type == POWER_SUPPLY_TYPE_USB ||
+		type == POWER_SUPPLY_TYPE_USB_CDP;
+}
+
+static void usbpd_defer_attach(struct usbpd *pd)
+{
+	unsigned long flags;
+
+	if (extcon_get_state(pd->extcon, EXTCON_USB) != 0)
+		return;
+
+	/* Duplicate power_supply notifications must not postpone enumeration. */
+	spin_lock_irqsave(&pd->rx_lock, flags);
+	if (!pd->data_stopping && !pd->data_pending) {
+		unsigned long delay = msecs_to_jiffies(USBPD_DATA_SETTLE_MS);
+
+		pd->data_pending = true;
+		pd->data_deadline = jiffies + delay;
+		queue_delayed_work(pd->wq, &pd->data_attach_work, delay);
+	}
+	spin_unlock_irqrestore(&pd->rx_lock, flags);
+}
+
+/* Runs on the ordered PE queue, never from the power_supply notifier. */
+static void usbpd_data_attach_work(struct work_struct *w)
+{
+	struct usbpd *pd = container_of(w, struct usbpd, data_attach_work.work);
+	union power_supply_propval val;
+	unsigned long flags, now;
+	u32 epoch;
+	bool valid;
+
+	spin_lock_irqsave(&pd->rx_lock, flags);
+	now = jiffies;
+	/* An old callback may be running as a new interval is armed. */
+	if (!pd->data_pending || pd->data_stopping ||
+	    time_before(now, pd->data_deadline)) {
+		spin_unlock_irqrestore(&pd->rx_lock, flags);
+		return;
+	}
+	epoch = pd->data_epoch;
+	pd->data_pending = false;
+	spin_unlock_irqrestore(&pd->rx_lock, flags);
+	if (pd->current_pr != PR_SINK || pd->current_dr != DR_UFP ||
+	    pd->in_pr_swap || pd->hard_reset_recvd ||
+	    extcon_get_state(pd->extcon, EXTCON_USB) != 0 ||
+	    extcon_get_state(pd->extcon, EXTCON_USB_HOST) != 0)
+		return;
+
+	if (pd->pd_connected) {
+		if (!usbpd_data_source(pd))
+			return;
+	} else {
+		if (power_supply_get_property(pd->usb_psy,
+				POWER_SUPPLY_PROP_REAL_TYPE, &val))
+			return;
+		if (!usbpd_data_type(val.intval) &&
+		    !(val.intval == POWER_SUPPLY_TYPE_USB_FLOAT &&
+		      pd->current_state == PE_SNK_STARTUP))
+			return;
+	}
+
+	if (power_supply_get_property(pd->usb_psy,
+			POWER_SUPPLY_PROP_TYPEC_MODE, &val) ||
+	    val.intval < POWER_SUPPLY_TYPEC_SOURCE_DEFAULT ||
+	    val.intval > POWER_SUPPLY_TYPEC_SOURCE_HIGH)
+		return;
+	if (power_supply_get_property(pd->usb_psy,
+			POWER_SUPPLY_PROP_PRESENT, &val) || !val.intval ||
+	    READ_ONCE(pd->current_pr) != PR_SINK ||
+	    READ_ONCE(pd->hard_reset_recvd))
+		return;
+
+	/* No lock across power_supply, extcon or the gadget callbacks. */
+	spin_lock_irqsave(&pd->rx_lock, flags);
+	valid = epoch == pd->data_epoch && !pd->data_stopping;
+	spin_unlock_irqrestore(&pd->rx_lock, flags);
+	if (!valid)
+		return;
+
+	usbpd_info(&pd->dev, "stable data attach: pd=%d\n", pd->pd_connected);
+	start_usb_peripheral(pd);
+	spin_lock_irqsave(&pd->rx_lock, flags);
+	valid = epoch == pd->data_epoch && !pd->data_stopping;
+	spin_unlock_irqrestore(&pd->rx_lock, flags);
+	if (!valid || READ_ONCE(pd->current_pr) == PR_NONE)
+		stop_usb_peripheral(pd);
+}
+
 static void start_usb_peripheral_work(struct work_struct *w)
 {
 	struct usbpd *pd = container_of(w, struct usbpd, start_periph_work);
+	union power_supply_propval val;
+
+	if (pd->pd_connected || pd->in_pr_swap || pd->current_pr == PR_SRC ||
+	    pd->typec_mode < POWER_SUPPLY_TYPEC_SOURCE_DEFAULT ||
+	    pd->typec_mode > POWER_SUPPLY_TYPEC_SOURCE_HIGH ||
+	    power_supply_get_property(pd->usb_psy,
+			POWER_SUPPLY_PROP_PRESENT, &val) || !val.intval)
+		return;
 
 	pd->current_state = PE_SNK_STARTUP;
 	pd->current_pr = PR_SINK;
 	pd->current_dr = DR_UFP;
-	start_usb_peripheral(pd);
+	usbpd_defer_attach(pd);
 	typec_set_data_role(pd->typec_port, TYPEC_DEVICE);
 	typec_set_pwr_role(pd->typec_port, TYPEC_SINK);
 	typec_set_pwr_opmode(pd->typec_port,
@@ -1099,18 +1230,11 @@ static int pd_eval_src_caps(struct usbpd *pd)
 			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
 	schedule_work(&pd->pdo_work);
-	/*
-	 * Removed: start_usb_peripheral() used to be called here, on the first
-	 * Source_Capabilities of a PD source that advertises USB
-	 * communication (a PD power bank does).  This runs on usbpd_wq and
-	 * drives extcon_set_property()/extcon_set_state_sync(EXTCON_USB),
-	 * i.e. the EXTCON_USB blocking notifier chain, synchronously while the
-	 * charger side also drives EXTCON_USB from its typec irq context -
-	 * the path that hard-locked the system (watchdog bite, PS_HOLD
-	 * reset) when a PD power bank was attached after a phone-to-phone
-	 * data session.  The peripheral is started by the normal sink attach
-	 * path (and by dr_swap()) instead.
-	 */
+	/* A PD contract supersedes any early BC1.2 data candidate. */
+	usbpd_cancel_attach(pd);
+	if (!pd->pd_connected)
+		usbpd_info(&pd->dev, "Source caps: USB_COMM=%d multi=%d\n",
+			   pd->peer_usb_comm, !!pd->received_pdos[1]);
 
 	/* Select the first PDO (vSafe5V) immediately. */
 	/* Select thr first PDO for zimi adapter*/
@@ -2869,9 +2993,8 @@ static void enter_state_snk_startup(struct usbpd *pd)
 				POWER_SUPPLY_PROP_REAL_TYPE, &val);
 		if (!ret) {
 			usbpd_dbg(&pd->dev, "type:%d\n", val.intval);
-			if (val.intval == POWER_SUPPLY_TYPE_USB ||
-				val.intval == POWER_SUPPLY_TYPE_USB_CDP)
-				start_usb_peripheral(pd);
+			if (usbpd_data_type(val.intval))
+				usbpd_defer_attach(pd);
 		}
 		typec_set_data_role(pd->typec_port, TYPEC_DEVICE);
 	}
@@ -3131,6 +3254,9 @@ static void handle_state_snk_transition_sink(struct usbpd *pd,
 static void enter_state_snk_ready(struct usbpd *pd)
 {
 	pd->in_explicit_contract = true;
+	if (pd->pd_connected && pd->current_dr == DR_UFP &&
+	    usbpd_data_source(pd))
+		usbpd_defer_attach(pd);
 
 	if (pd->vdm_tx)
 		kick_sm(pd, 0);
@@ -3783,6 +3909,7 @@ static void handle_disconnect(struct usbpd *pd)
 	union power_supply_propval pval;
 
 	qpnp_pon_breadcrumb(0x70);
+	usbpd_cancel_attach(pd);
 
 	if (pd->vconn_enabled) {
 		regulator_disable(pd->vconn);
@@ -4180,6 +4307,8 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *ptr)
 	}
 
 	typec_mode = val.intval;
+	if (typec_mode == POWER_SUPPLY_TYPEC_NONE && !pd->in_pr_swap)
+		usbpd_cancel_attach(pd);
 
 	ret = power_supply_get_property(pd->usb_psy,
 			POWER_SUPPLY_PROP_PE_START, &val);
@@ -4241,8 +4370,17 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *ptr)
 		return 0;
 	}
 
-	if (pd->typec_mode == typec_mode)
+	if (pd->typec_mode == typec_mode) {
+		/* BC1.2 may resolve to a data port without a new CC edge. */
+		if (pd->vbus_present && !pd->pd_connected &&
+		    pd->current_pr == PR_SINK && pd->current_dr == DR_UFP &&
+		    !pd->in_pr_swap && !pd->hard_reset_recvd &&
+		    !power_supply_get_property(pd->usb_psy,
+				POWER_SUPPLY_PROP_REAL_TYPE, &val) &&
+		    usbpd_data_type(val.intval))
+			usbpd_defer_attach(pd);
 		return 0;
+	}
 
 
 	usbpd_dbg(&pd->dev, "typec mode:%d present:%d orientation:%d\n",
@@ -5926,6 +6064,7 @@ struct usbpd *usbpd_create(struct device *parent)
 	}
 	INIT_WORK(&pd->sm_work, usbpd_sm);
 	INIT_WORK(&pd->start_periph_work, start_usb_peripheral_work);
+	INIT_DELAYED_WORK(&pd->data_attach_work, usbpd_data_attach_work);
 	INIT_WORK(&pd->pdo_work, usbpd_pdo_workfunc);
 	INIT_DELAYED_WORK(&pd->src_check_work, source_check_workfunc);
 	INIT_DELAYED_WORK(&pd->fixed_pdo_work, usbpd_fixed_pdo_workfunc);
@@ -6133,6 +6272,11 @@ void usbpd_destroy(struct usbpd *pd)
 
 	list_del(&pd->instance);
 	power_supply_unreg_notifier(&pd->psy_nb);
+	spin_lock_irq(&pd->rx_lock);
+	pd->data_stopping = true;
+	spin_unlock_irq(&pd->rx_lock);
+	cancel_delayed_work_sync(&pd->data_attach_work);
+	destroy_workqueue(pd->wq);
 	power_supply_put(pd->usb_psy);
 	if (pd->bat_psy)
 		power_supply_put(pd->bat_psy);
@@ -6140,7 +6284,6 @@ void usbpd_destroy(struct usbpd *pd)
 		power_supply_put(pd->bms_psy);
 	if (pd->wireless_psy)
 		power_supply_put(pd->wireless_psy);
-	destroy_workqueue(pd->wq);
 	device_unregister(&pd->dev);
 }
 EXPORT_SYMBOL(usbpd_destroy);

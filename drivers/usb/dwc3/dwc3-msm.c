@@ -3465,9 +3465,9 @@ static int dwc3_msm_vbus_notifier(struct notifier_block *nb,
 	 * Drive a pulse on DP to ensure proper CDP detection
 	 * and only when the vbus connect event is a valid one.
 	 */
-	if (get_psy_type(mdwc) == POWER_SUPPLY_TYPE_USB_CDP &&
-			mdwc->vbus_active &&
-				!mdwc->check_eud_state && !bc12_compliance) {
+	if (event && mdwc->vbus_active && !mdwc->check_eud_state &&
+	    !bc12_compliance &&
+	    get_psy_type(mdwc) == POWER_SUPPLY_TYPE_USB_CDP) {
 		dev_dbg(mdwc->dev, "Connected to CDP, pull DP up\n");
 		usb_phy_drive_dp_pulse(mdwc->hs_phy, DP_PULSE_WIDTH_MSEC);
 	}
@@ -4943,7 +4943,21 @@ static void dwc3_otg_sm_work(struct work_struct *w)
 			 * is decremented in DRD_STATE_PERIPHERAL state on
 			 * cable disconnect or in bus suspend.
 			 */
-			pm_runtime_get_sync(mdwc->dev);
+			ret = pm_runtime_get_sync(mdwc->dev);
+			if (ret < 0) {
+				pm_runtime_put_noidle(mdwc->dev);
+				dev_err_ratelimited(mdwc->dev,
+					"peripheral resume failed: %d\n", ret);
+				break;
+			}
+			/* Resume may sleep across a detach or a role change. */
+			if (!READ_ONCE(mdwc->eud_active) &&
+			    (!READ_ONCE(mdwc->vbus_active) ||
+			     READ_ONCE(mdwc->id_state) != DWC3_ID_FLOAT ||
+			     !READ_ONCE(mdwc->usb_data_enabled))) {
+				pm_runtime_put_sync(mdwc->dev);
+				break;
+			}
 			dbg_event(0xFF, "BIDLE gsync",
 				atomic_read(&mdwc->dev->power.usage_count));
 			dwc3_otg_start_peripheral(mdwc, 1);
