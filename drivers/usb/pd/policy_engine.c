@@ -1098,7 +1098,18 @@ static int pd_eval_src_caps(struct usbpd *pd)
 	power_supply_set_property(pd->usb_psy,
 			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
-	schedule_work(&pd->pdo_work);
+	/*
+	 * ISOLATION TEST 19: the pdo_work (system_wq) walks the received PDOs
+	 * and writes back into smb5 while the usbpd_wq negotiation runs.
+	 * Skip it to test whether this concurrent system_wq writer is what
+	 * closes the lock/state cycle.
+	 */
+	{
+		static bool skip_pdo_work = true;
+
+		if (!skip_pdo_work)
+			schedule_work(&pd->pdo_work);
+	}
 	/* First time connecting to a PD source and it supports USB data */
 	if (pd->peer_usb_comm && pd->current_dr == DR_UFP && !pd->pd_connected)
 		start_usb_peripheral(pd);
@@ -2905,20 +2916,6 @@ static void enter_state_snk_startup(struct usbpd *pd)
 
 static void handle_state_snk_startup(struct usbpd *pd, struct rx_msg *rx_msg)
 {
-	/*
-	 * ISOLATION TEST 18: after the PD PHY is open (enter_state_snk_startup
-	 * already ran usbpd_startup_common), do NOT go into the PD message /
-	 * SNK capability request states.  Tests 16/17 (dropping messages)
-	 * froze the whole USBPD stack; this keeps the PHY-open side and
-	 * leaves the negotiation state machine idle.
-	 */
-	{
-		static bool skip_snk_negotiation = true;
-
-		if (skip_snk_negotiation)
-			return;
-	}
-
 	usbpd_set_state(pd, PE_SNK_STARTUP);
 }
 
