@@ -393,7 +393,6 @@ struct usbpd {
 	struct workqueue_struct	*wq;
 	struct work_struct	sm_work;
 	struct work_struct	start_periph_work;
-	struct work_struct	data_port_work;
 	struct work_struct	disable_active_work;
 	struct delayed_work	src_check_work;
 	struct work_struct	pdo_work;
@@ -665,81 +664,9 @@ static inline void start_usb_peripheral(struct usbpd *pd)
 	extcon_set_state_sync(pd->extcon, EXTCON_USB, 1);
 }
 
-/*
- * Source_Capabilities can arrive before BC1.2 detects a computer. Once
- * PD is active SMB5 reports USB_PD instead of SDP/CDP and disables APSD.
- * USB_COMM alone is not enough: some fast chargers set it as well. Only
- * infer a data port from a single fixed 5 V offer after PS_RDY. This is
- * a conservative fallback, not a way to identify every dock or charger.
- */
-static bool pd_data_port(struct usbpd *pd)
-{
-	u32 first = pd->received_pdos[0];
-
-	return pd->peer_usb_comm && pd->current_state == PE_SNK_READY &&
-		pd->in_explicit_contract && pd->selected_pdo == 1 &&
-		pd->current_voltage == 5000000 && !pd->received_pdos[1] &&
-		PD_SRC_PDO_TYPE(first) == PD_SRC_PDO_TYPE_FIXED &&
-		PD_SRC_PDO_FIXED_VOLTAGE(first) == 100;
-}
-
-static bool usb_data_type(int type)
-{
-	return type == POWER_SUPPLY_TYPE_USB ||
-		type == POWER_SUPPLY_TYPE_USB_CDP;
-}
-
-/* Run behind the policy transition. Never rewrite roles or PE state. */
-static void usbpd_data_port_work(struct work_struct *w)
-{
-	struct usbpd *pd = container_of(w, struct usbpd, data_port_work);
-	union power_supply_propval val;
-	bool is_pd = pd->pd_connected;
-
-	if (pd->current_pr != PR_SINK || pd->current_dr != DR_UFP ||
-	    pd->in_pr_swap || pd->hard_reset_recvd ||
-	    extcon_get_state(pd->extcon, EXTCON_USB) != 0 ||
-	    extcon_get_state(pd->extcon, EXTCON_USB_HOST) != 0)
-		return;
-
-	if (is_pd) {
-		if (!pd_data_port(pd))
-			return;
-	} else if (power_supply_get_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_REAL_TYPE, &val) ||
-		   !usb_data_type(val.intval)) {
-		return;
-	}
-
-	/* Re-read the physical port in case removal beat the queued work. */
-	if (power_supply_get_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_TYPEC_MODE, &val) ||
-	    val.intval < POWER_SUPPLY_TYPEC_SOURCE_DEFAULT ||
-	    val.intval > POWER_SUPPLY_TYPEC_SOURCE_HIGH)
-		return;
-	if (power_supply_get_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PRESENT, &val) || !val.intval ||
-	    READ_ONCE(pd->current_pr) != PR_SINK ||
-	    READ_ONCE(pd->hard_reset_recvd))
-		return;
-
-	usbpd_info(&pd->dev, "USB data attach: %s\n",
-		   is_pd ? "PD 5V UFP" : "late SDP/CDP");
-	start_usb_peripheral(pd);
-}
-
 static void start_usb_peripheral_work(struct work_struct *w)
 {
 	struct usbpd *pd = container_of(w, struct usbpd, start_periph_work);
-	union power_supply_propval val;
-
-	/* A stale BC1.2 notification must not restart a negotiated session. */
-	if (pd->pd_connected || pd->in_pr_swap || pd->current_pr == PR_SRC ||
-	    pd->typec_mode < POWER_SUPPLY_TYPEC_SOURCE_DEFAULT ||
-	    pd->typec_mode > POWER_SUPPLY_TYPEC_SOURCE_HIGH ||
-	    power_supply_get_property(pd->usb_psy,
-			POWER_SUPPLY_PROP_PRESENT, &val) || !val.intval)
-		return;
 
 	pd->current_state = PE_SNK_STARTUP;
 	pd->current_pr = PR_SINK;
@@ -1172,10 +1099,18 @@ static int pd_eval_src_caps(struct usbpd *pd)
 			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
 	schedule_work(&pd->pdo_work);
-	/* Defer data notification until a valid sink contract is ready. */
-	if (!pd->pd_connected)
-		usbpd_info(&pd->dev, "Source caps: USB_COMM=%d multi=%d\n",
-			   pd->peer_usb_comm, !!pd->received_pdos[1]);
+	/*
+	 * Removed: start_usb_peripheral() used to be called here, on the first
+	 * Source_Capabilities of a PD source that advertises USB
+	 * communication (a PD power bank does).  This runs on usbpd_wq and
+	 * drives extcon_set_property()/extcon_set_state_sync(EXTCON_USB),
+	 * i.e. the EXTCON_USB blocking notifier chain, synchronously while the
+	 * charger side also drives EXTCON_USB from its typec irq context -
+	 * the path that hard-locked the system (watchdog bite, PS_HOLD
+	 * reset) when a PD power bank was attached after a phone-to-phone
+	 * data session.  The peripheral is started by the normal sink attach
+	 * path (and by dr_swap()) instead.
+	 */
 
 	/* Select the first PDO (vSafe5V) immediately. */
 	/* Select thr first PDO for zimi adapter*/
@@ -3187,8 +3122,6 @@ static void handle_state_snk_transition_sink(struct usbpd *pd,
 				POWER_SUPPLY_PROP_PD_CURRENT_MAX, &val);
 
 		usbpd_set_state(pd, PE_SNK_READY);
-		if (pd_data_port(pd) && pd->current_dr == DR_UFP)
-			queue_work(pd->wq, &pd->data_port_work);
 	} else {
 		/* timed out; go to hard reset */
 		usbpd_set_state(pd, PE_SNK_HARD_RESET);
@@ -4308,18 +4241,8 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *ptr)
 		return 0;
 	}
 
-	if (pd->typec_mode == typec_mode) {
-		/* APSD may finish after sink startup without another CC edge. */
-		if (pd->vbus_present && !pd->pd_connected &&
-		    pd->current_pr == PR_SINK && pd->current_dr == DR_UFP &&
-		    !pd->in_pr_swap && !pd->hard_reset_recvd &&
-		    extcon_get_state(pd->extcon, EXTCON_USB) == 0 &&
-		    !power_supply_get_property(pd->usb_psy,
-				POWER_SUPPLY_PROP_REAL_TYPE, &val) &&
-		    usb_data_type(val.intval))
-			queue_work(pd->wq, &pd->data_port_work);
+	if (pd->typec_mode == typec_mode)
 		return 0;
-	}
 
 
 	usbpd_dbg(&pd->dev, "typec mode:%d present:%d orientation:%d\n",
@@ -6003,7 +5926,6 @@ struct usbpd *usbpd_create(struct device *parent)
 	}
 	INIT_WORK(&pd->sm_work, usbpd_sm);
 	INIT_WORK(&pd->start_periph_work, start_usb_peripheral_work);
-	INIT_WORK(&pd->data_port_work, usbpd_data_port_work);
 	INIT_WORK(&pd->pdo_work, usbpd_pdo_workfunc);
 	INIT_DELAYED_WORK(&pd->src_check_work, source_check_workfunc);
 	INIT_DELAYED_WORK(&pd->fixed_pdo_work, usbpd_fixed_pdo_workfunc);
@@ -6211,8 +6133,6 @@ void usbpd_destroy(struct usbpd *pd)
 
 	list_del(&pd->instance);
 	power_supply_unreg_notifier(&pd->psy_nb);
-	/* Ordered workers still need the supplies while the queue drains. */
-	destroy_workqueue(pd->wq);
 	power_supply_put(pd->usb_psy);
 	if (pd->bat_psy)
 		power_supply_put(pd->bat_psy);
@@ -6220,6 +6140,7 @@ void usbpd_destroy(struct usbpd *pd)
 		power_supply_put(pd->bms_psy);
 	if (pd->wireless_psy)
 		power_supply_put(pd->wireless_psy);
+	destroy_workqueue(pd->wq);
 	device_unregister(&pd->dev);
 }
 EXPORT_SYMBOL(usbpd_destroy);
