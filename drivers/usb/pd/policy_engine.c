@@ -1331,19 +1331,27 @@ static void phy_msg_received(struct usbpd *pd, enum pd_sop_type sop,
 	u16 header;
 	u8 msg_type, num_objs;
 
-	/* ISOLATION TEST 16: PD PHY opens (startup_common runs) but no
-	 * received PD message is processed.  Splits "PHY open/IRQs" from the
-	 * PD message-exchange state machine. */
-	{
-		static bool drop_pd_msgs = true;
-
-		if (drop_pd_msgs)
-			return;
-	}
 
 	if (sop == SOPII_MSG) {
 		usbpd_err(&pd->dev, "only SOP/SOP' supported\n");
 		return;
+	}
+
+	/* ISOLATION TEST 17: let PD messages through, but only the first one
+	 * after each attach (drop the rest) so the negotiation cannot finish.
+	 */
+	{
+		static int msgs_after_attach;
+		static int last_attached;
+
+		if (!pd->typec_mode)
+			last_attached = 0;
+		else if (!last_attached) {
+			last_attached = 1;
+			msgs_after_attach = 0;
+		}
+		if (++msgs_after_attach > 1)
+			return;
 	}
 
 	if (len < 2) {
