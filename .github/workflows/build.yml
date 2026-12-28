@@ -64,8 +64,11 @@ jobs:
           test -x /usr/bin/curl
           test -x /usr/bin/tar
           mkdir -p "$HOME/toolchain"
+          # Use the official AOSP/LineageOS kernel prebuilt clang (the same
+          # toolchain official LineageOS sm8250 kernel builds use) instead of
+          # the ZyC fork, to rule out a compiler-codegen effect.
           curl -fL --retry 4 --retry-all-errors \
-            https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz \
             -o "$HOME/toolchain/clang.tar.gz"
           tar -xzf "$HOME/toolchain/clang.tar.gz" -C "$HOME/toolchain"
           echo "$HOME/toolchain/bin" >> "$GITHUB_PATH"
