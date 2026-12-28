@@ -305,8 +305,6 @@ struct dwc3_msm {
 	struct workqueue_struct *dwc3_wq;
 	struct workqueue_struct *sm_usb_wq;
 	struct delayed_work	sm_work;
-	struct delayed_work	snapshot_work;
-	int			snapshot_left;
 	struct delayed_work	rst_work;
 	unsigned long		inputs;
 	unsigned int		max_power;
@@ -3862,8 +3860,6 @@ static ssize_t usb_data_enabled_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(usb_data_enabled);
 
-static void dwc3_usb_snapshot_work(struct work_struct *w);
-
 static int dwc3_msm_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node, *dwc3_node;
@@ -3887,7 +3883,6 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
 	INIT_WORK(&mdwc->vbus_draw_work, dwc3_msm_vbus_draw_work);
 	INIT_DELAYED_WORK(&mdwc->sm_work, dwc3_otg_sm_work);
-	INIT_DELAYED_WORK(&mdwc->snapshot_work, dwc3_usb_snapshot_work);
 	INIT_DELAYED_WORK(&mdwc->perf_vote_work, msm_dwc3_perf_vote_work);
 	INIT_DELAYED_WORK(&mdwc->sdp_check, check_for_sdp_connection);
 
@@ -4847,38 +4842,6 @@ set_prop:
  *
  * NOTE: After any change in drd_state, we must reschdule the state machine.
  */
-extern void show_state_filter(unsigned long state_filter);
-
-static void dwc3_snapshot_dump_cpu(void *info)
-{
-	dump_stack();
-}
-
-/*
- * DIAGNOSTIC: the crash is silent (no panic, no bark handler, no hung
- * task) and follows a data-cable disconnect by 0.2 - 4.5 s.  Take a
- * series of snapshots from a delayed work while the system is still
- * alive: task state of everyone in an uninterruptible wait plus the
- * stack of every online CPU (via a non-waiting IPI).  If the log stops
- * right after one of these, the last snapshot shows what was running.
- */
-static void dwc3_usb_snapshot_work(struct work_struct *w)
-{
-	struct dwc3_msm *mdwc = container_of(w, struct dwc3_msm,
-					     snapshot_work.work);
-	int cpu;
-
-	pr_err("usb-snapshot: left=%d\n", mdwc->snapshot_left);
-	if (mdwc->snapshot_left % 8 == 0)
-		show_state_filter(TASK_UNINTERRUPTIBLE);
-	for_each_online_cpu(cpu)
-		smp_call_function_single(cpu, dwc3_snapshot_dump_cpu, NULL, 0);
-
-	if (--mdwc->snapshot_left > 0)
-		schedule_delayed_work(&mdwc->snapshot_work,
-				      msecs_to_jiffies(60));
-}
-
 static void dwc3_otg_sm_work(struct work_struct *w)
 {
 	struct dwc3_msm *mdwc = container_of(w, struct dwc3_msm, sm_work.work);
@@ -5096,17 +5059,6 @@ static void dwc3_otg_sm_work(struct work_struct *w)
 	if (work)
 		queue_delayed_work(mdwc->sm_usb_wq, &mdwc->sm_work, delay);
 	qpnp_pon_breadcrumb(0x4f);
-
-	/*
-	 * DIAGNOSTIC: no cable and back in idle - start the snapshot chain
-	 * so the last moments before a silent hang are recorded.
-	 */
-	if (!mdwc->vbus_active && mdwc->drd_state == DRD_STATE_IDLE &&
-	    !work_pending(&mdwc->snapshot_work.work)) {
-		mdwc->snapshot_left = 80;
-		schedule_delayed_work(&mdwc->snapshot_work,
-				      msecs_to_jiffies(30));
-	}
 ret:
 	return;
 }

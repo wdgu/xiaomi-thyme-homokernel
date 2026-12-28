@@ -57,6 +57,13 @@ static bool suspend_abort;
 static bool abnormal_wake;
 static char non_irq_wake_reason[MAX_SUSPEND_ABORT_LEN];
 
+/* One entry per aborted PM cycle, newest first when read. */
+static struct {
+	s64 boottime_ms;
+	char reason[MAX_SUSPEND_ABORT_LEN];
+} abort_log[12];
+static unsigned int abort_head;
+
 static ktime_t last_monotime; /* monotonic time before last suspend */
 static ktime_t curr_monotime; /* monotonic time after last suspend */
 static ktime_t last_stime; /* monotonic boottime offset before last suspend */
@@ -259,6 +266,10 @@ static void print_wakeup_sources(void)
 	capture_reasons = false;
 
 	if (suspend_abort) {
+		abort_log[abort_head].boottime_ms = ktime_to_ms(curr_stime);
+		strscpy(abort_log[abort_head].reason, non_irq_wake_reason,
+			sizeof(abort_log[abort_head].reason));
+		abort_head = (abort_head + 1) % ARRAY_SIZE(abort_log);
 		pr_info("Abort: %s\n", non_irq_wake_reason);
 		spin_unlock_irqrestore(&wakeup_reason_lock, flags);
 		return;
@@ -337,12 +348,34 @@ static ssize_t last_suspend_time_show(struct kobject *kobj,
 		       sleep_time.tv_nsec);
 }
 
+static ssize_t abort_history_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	unsigned long flags;
+	unsigned int i, pos;
+	ssize_t len = 0;
+
+	spin_lock_irqsave(&wakeup_reason_lock, flags);
+	pos = abort_head;
+	for (i = 0; i < ARRAY_SIZE(abort_log); i++) {
+		pos = pos ? pos - 1 : ARRAY_SIZE(abort_log) - 1;
+		if (!abort_log[pos].reason[0])
+			break;
+		len += scnprintf(buf + len, PAGE_SIZE - len, "%lld %s\n",
+				 abort_log[pos].boottime_ms, abort_log[pos].reason);
+	}
+	spin_unlock_irqrestore(&wakeup_reason_lock, flags);
+	return len;
+}
+
+static struct kobj_attribute abort_history = __ATTR_RO(abort_history);
 static struct kobj_attribute resume_reason = __ATTR_RO(last_resume_reason);
 static struct kobj_attribute suspend_time = __ATTR_RO(last_suspend_time);
 
 static struct attribute *attrs[] = {
 	&resume_reason.attr,
 	&suspend_time.attr,
+	&abort_history.attr,
 	NULL,
 };
 static struct attribute_group attr_group = {
