@@ -112,7 +112,7 @@ int bb_bprm_set_creds(struct linux_binprm *bprm)
 	    (magisk_sid && (old_sid == magisk_sid || new_sid == magisk_sid)) ||
 	    (ksu_sid && (old_sid == ksu_sid || new_sid == ksu_sid))) {
 		new_tsec->is_untrusted_process = 1;
-		pr_info("baseband_guard: pid %d marked untrusted (sid %u -> %u)\n",
+		pr_debug("baseband_guard: pid %d marked untrusted (sid %u -> %u)\n",
 			current->pid, old_sid, new_sid);
 	}
 

@@ -6,6 +6,66 @@
 #include "baseband_guard.h"
 #include "blkdev_helper.h"
 
+#ifdef CONFIG_BBG_THYME_DEVICE_ONLY
+#include <linux/genhd.h>
+#include <linux/of.h>
+
+static bool bbg_internal_ufs(struct gendisk *disk)
+{
+	struct device *dev;
+
+	/* Do not apply the handset's partition layout to removable media. */
+	for (dev = disk_to_dev(disk); dev; dev = dev->parent)
+		if (dev->of_node && of_device_is_compatible(dev->of_node,
+							  "qcom,ufshc"))
+			return true;
+	return false;
+}
+
+static bool bbg_protected_part(struct hd_struct *part)
+{
+	const struct partition_meta_info *info = READ_ONCE(part->info);
+
+	return info && bbg_device_data_name((const char *)info->volname,
+					    sizeof(info->volname));
+}
+
+bool bbg_protected_device(dev_t dev)
+{
+	struct disk_part_iter iter;
+	struct hd_struct *part;
+	struct gendisk *disk;
+	bool protected = false;
+	int partno = 0;
+
+	disk = get_gendisk(dev, &partno);
+	if (!disk)
+		return false;
+	if (!bbg_internal_ufs(disk))
+		goto out;
+
+	if (partno > 0) {
+		part = disk_get_part(disk, partno);
+		if (part) {
+			protected = bbg_protected_part(part);
+			disk_put_part(part);
+		}
+	} else if (!partno) {
+		/* A raw whole-LUN write can also overwrite the protected data. */
+		disk_part_iter_init(&iter, disk, 0);
+		while ((part = disk_part_iter_next(&iter))) {
+			if (bbg_protected_part(part)) {
+				protected = true;
+				break;
+			}
+		}
+		disk_part_iter_exit(&iter);
+	}
+out:
+	put_disk_and_module(disk);
+	return protected;
+}
+#else
 extern char *saved_command_line;
 static const char *slot_suffix_from_cmdline(void)
 {
@@ -172,3 +232,5 @@ out_put_disk:
 }
 
 #endif
+
+#endif /* CONFIG_BBG_THYME_DEVICE_ONLY */

@@ -37,7 +37,7 @@ on:
           - 'false'
           - 'true'
       bbg:
-        description: 启用防格机保护（Baseband Guard）
+        description: 保护本机基带 NV/EFS 与校准原始分区（Baseband Guard）
         required: true
         default: 'true'
         type: choice

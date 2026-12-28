@@ -16,6 +16,12 @@ endif
 # the kernel is told to initialize it, i.e. when it is in CONFIG_LSM.
 HAS_DEFINE_LSM := $(shell grep -q "\#define DEFINE_LSM(lsm)" $(srctree)/include/linux/lsm_hooks.h && echo true)
 
+ifeq ($(CONFIG_BBG_THYME_DEVICE_ONLY),y)
+  ifneq ($(HAS_DEFINE_LSM),true)
+    $(error thyme BBG requires DEFINE_LSM and credential blobs)
+  endif
+endif
+
 ifeq ($(CONFIG_BBG),y)
   ifeq ($(HAS_DEFINE_LSM),true)
     ifneq ($(findstring baseband_guard,$(CONFIG_LSM)),baseband_guard)

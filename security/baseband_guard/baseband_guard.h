@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _BASEBAND_GUARD_H
+#define _BASEBAND_GUARD_H
+
 #define BB_ENFORCING 1
 
 #ifdef CONFIG_BBG_DEBUG
@@ -9,7 +13,25 @@
 #define bb_pr(fmt, ...)    pr_debug("baseband_guard: " fmt, ##__VA_ARGS__)
 #define bb_pr_rl(fmt, ...) pr_info_ratelimited("baseband_guard: " fmt, ##__VA_ARGS__)
 
-#define BB_BYNAME_DIR "/dev/block/by-name"
+#ifdef CONFIG_BBG_THYME_DEVICE_ONLY
+/* Hardware labels from thyme, not userspace paths or firmware slots. */
+static inline bool bbg_device_data_name(const char *name, size_t size)
+{
+	static const char * const labels[] = {
+		"modemst1", "modemst2", "fsg", "fsc",
+		"mdm1m9kefs1", "mdm1m9kefs2", "mdm1m9kefs3", "mdm1m9kefsc",
+		"persist", "persistbak",
+	};
+	size_t i;
+
+	if (!name || !size || strnlen(name, size) == size)
+		return false;
+	for (i = 0; i < ARRAY_SIZE(labels); i++)
+		if (!strcmp(name, labels[i]))
+			return true;
+	return false;
+}
+#else
 
 /*
  * Allowlist, not a blacklist: anything not named here is refused for an
@@ -36,3 +58,6 @@ static const char * const allowlist_names[] = {
 #endif
 };
 static const size_t allowlist_cnt = ARRAY_SIZE(allowlist_names);
+
+#endif /* CONFIG_BBG_THYME_DEVICE_ONLY */
+#endif /* _BASEBAND_GUARD_H */

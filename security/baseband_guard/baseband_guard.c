@@ -21,6 +21,7 @@
 #include "blkdev_helper.h"
 #include "tracing/tracing.h"
 
+#ifndef CONFIG_BBG_THYME_DEVICE_ONLY
 struct device_hash_node { dev_t dev; struct hlist_node h; };
 DEFINE_HASHTABLE(allowed_devs, 7);
 
@@ -80,113 +81,48 @@ static bool reverse_allow_match_and_cache(dev_t cur)
 	return false;
 }
 
-static const char *bbg_file_path(struct file *file, char *buf, int buflen)
+static bool bbg_protected_device(dev_t dev)
 {
-	char *p;
-	if (!file || !buf || buflen <= 0) return NULL;
-	buf[0] = '\0';
-	p = d_path(&file->f_path, buf, buflen);
-	return IS_ERR(p) ? NULL : p;
+	return !allow_has(dev) && !reverse_allow_match_and_cache(dev);
+}
+#endif
+
+/* Only marked root-manager descendants accessing raw block nodes. */
+static int bbg_check(struct inode *inode, const char *op, unsigned int cmd)
+{
+	dev_t dev;
+
+	if (likely(!inode || !S_ISBLK(inode->i_mode)))
+		return 0;
+	if (current_process_trusted())
+		return 0;
+	dev = inode->i_rdev;
+	if (!bbg_protected_device(dev))
+		return 0;
+
+	/* Never collect shell arguments, paths or calibration payloads. */
+	bb_pr_rl("deny %s dev=%u:%u cmd=0x%x pid=%d comm=%s\n",
+		 op, MAJOR(dev), MINOR(dev), cmd, current->pid, current->comm);
+	return BB_ENFORCING ? -EPERM : 0;
 }
 
-static int bbg_get_cmdline(char *buf, int buflen)
-{
-	int n, i;
-	if (!buf || buflen <= 0) return 0;
-	n = get_cmdline(current, buf, buflen);
-	if (n <= 0) return 0;
-	for (i = 0; i < n - 1; i++) if (buf[i] == '\0') buf[i] = ' ';
-	if (n < buflen) buf[n] = '\0';
-	else buf[buflen - 1] = '\0';
-	return n;
-}
-
-static void bbg_log_deny_detail(const char *why, struct file *file, struct inode *inode, unsigned int cmd_opt)
-{
-	const int PATH_BUFLEN = 256;
-	const int CMD_BUFLEN  = 256;
-
-	char *pathbuf = kmalloc(PATH_BUFLEN, GFP_ATOMIC);
-	char *cmdbuf  = kmalloc(CMD_BUFLEN,  GFP_ATOMIC);
-
-	const char *path = pathbuf ? bbg_file_path(file, pathbuf, PATH_BUFLEN) : NULL;
-	dev_t dev = inode ? inode->i_rdev : 0;
-
-	if (cmdbuf)
-		bbg_get_cmdline(cmdbuf, CMD_BUFLEN);
-
-	if (cmd_opt) {
-		pr_info(
-			"baseband_guard: deny %s cmd=0x%x dev=%u:%u path=%s pid=%d comm=%s argv=\"%s\"\n",
-			why, cmd_opt, MAJOR(dev), MINOR(dev),
-			path ? path : "?", current->pid, current->comm,
-			cmdbuf ? cmdbuf : "?");
-	} else {
-		pr_info(
-			"baseband_guard: deny %s dev=%u:%u path=%s pid=%d comm=%s argv=\"%s\"\n",
-			why, MAJOR(dev), MINOR(dev),
-			path ? path : "?", current->pid, current->comm,
-			cmdbuf ? cmdbuf : "?");
-	}
-
-	kfree(cmdbuf);
-	kfree(pathbuf);
-}
-
-static int deny(const char *why, struct file *file, struct inode *inode, unsigned int cmd_opt)
-{
-	bbg_log_deny_detail(why, file, inode, cmd_opt);
-	bb_pr_rl("deny %s pid=%d comm=%s\n", why, current->pid, current->comm);
-	if (!BB_ENFORCING) return 0;
-	return -EPERM;
-}
-
-/*
- * Trusted processes are everything that was not started from a root manager
- * (su / magisk / kernelsu).  System daemons such as fsck, ueventd, the boot
- * HAL and update_engine therefore keep their normal access, which is what
- * keeps boot, fsck and OTA working; only a shell or script spawned by a root
- * manager is subject to the partition allowlist.
- */
 static int bb_file_permission(struct file *file, int mask)
 {
-	struct inode *inode;
-
-	if (likely(current_process_trusted()))
+	if (!(mask & MAY_WRITE) || !file)
 		return 0;
-
-	if (!(mask & MAY_WRITE)) return 0;
-	if (!file) return 0;
-
-	inode = file_inode(file);
-	if (likely(!S_ISBLK(inode->i_mode))) return 0;
-
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
-		return 0;
-
-	return deny("write to protected partition", file, inode, 0);
+	return bbg_check(file_inode(file), "raw-write", 0);
 }
 
+#ifndef CONFIG_BBG_THYME_DEVICE_ONLY
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,9,0)
 static int bb_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *iattr)
 #else
 static int bb_inode_setattr(struct dentry *dentry, struct iattr *iattr)
 #endif
 {
-	struct inode *inode;
-
-	if (current_process_trusted())
-		return 0;
-
-	inode = d_inode(dentry);
-
-	if (likely(!S_ISBLK(inode->i_mode))) return 0;
-
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
-		return 0;
-
-	return deny("setattr on protected partition", 0, inode, 0);
+	return bbg_check(d_inode(dentry), "setattr", 0);
 }
+#endif
 
 static inline bool is_destructive_ioctl(unsigned int cmd)
 {
@@ -200,6 +136,7 @@ static inline bool is_destructive_ioctl(unsigned int cmd)
 #ifdef BLKTRIM
 	case BLKTRIM:
 #endif
+#ifndef CONFIG_BBG_THYME_DEVICE_ONLY
 #ifdef BLKRRPART
 	case BLKRRPART:
 #endif
@@ -209,6 +146,7 @@ static inline bool is_destructive_ioctl(unsigned int cmd)
 #ifdef BLKSETBADSECTORS
 	case BLKSETBADSECTORS:
 #endif
+#endif
 		return true;
 	default:
 		return false;
@@ -217,22 +155,9 @@ static inline bool is_destructive_ioctl(unsigned int cmd)
 
 static int bb_file_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-	struct inode *inode;
-
-	if (!file) return 0;
-	inode = file_inode(file);
-	if (likely(!S_ISBLK(inode->i_mode))) return 0;
-
-	if (!is_destructive_ioctl(cmd))
+	if (!file || !is_destructive_ioctl(cmd))
 		return 0;
-
-	if (likely(current_process_trusted()))
-		return 0;
-
-	if (allow_has(inode->i_rdev) || reverse_allow_match_and_cache(inode->i_rdev))
-		return 0;
-
-	return deny("destructive ioctl on protected partition", file, inode, cmd);
+	return bbg_check(file_inode(file), "block-ioctl", cmd);
 }
 
 #ifdef BB_HAS_IOCTL_COMPAT
@@ -249,7 +174,9 @@ extern int bb_cred_prepare(struct cred *new, const struct cred *old, gfp_t gfp);
 static struct security_hook_list bb_hooks[] = {
 	LSM_HOOK_INIT(file_permission, bb_file_permission),
 	LSM_HOOK_INIT(file_ioctl, bb_file_ioctl),
+#ifndef CONFIG_BBG_THYME_DEVICE_ONLY
 	LSM_HOOK_INIT(inode_setattr, bb_inode_setattr),
+#endif
 	LSM_HOOK_INIT(bprm_set_creds, bb_bprm_set_creds),
 	LSM_HOOK_INIT(cred_transfer, bb_cred_transfer),
 	LSM_HOOK_INIT(cred_prepare, bb_cred_prepare),
@@ -261,7 +188,11 @@ static struct security_hook_list bb_hooks[] = {
 static int __init bbg_init(void)
 {
 	security_add_hooks_compat(bb_hooks, ARRAY_SIZE(bb_hooks));
+#ifdef CONFIG_BBG_THYME_DEVICE_ONLY
+	pr_info("baseband_guard: thyme UFS NV/EFS and calibration guard active\n");
+#else
 	pr_info("baseband_guard: block-device write protection active\n");
+#endif
 	return 0;
 }
 
@@ -278,6 +209,6 @@ DEFINE_LSM(baseband_guard) = {
 };
 #endif
 
-MODULE_DESCRIPTION("protect All Block & Power by TG@qdykernel");
+MODULE_DESCRIPTION("Baseband Guard raw block write protection");
 MODULE_AUTHOR("秋刀鱼 & https://t.me/qdykernel");
 MODULE_LICENSE("GPL v2");

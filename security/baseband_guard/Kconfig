@@ -1,22 +1,27 @@
 config BBG
 	bool "Baseband Guard block-device protection"
-	depends on SECURITY
+	depends on SECURITY && SECURITY_SELINUX && BLOCK
 	default n
 	help
-	  Block-device write protection for untrusted processes.  A partition
-	  is writable only if it is on the allowlist; anything else is refused
-	  for processes spawned from a root manager (su / magisk / kernelsu).
-	  Trusted processes, including fsck, ueventd, the boot HAL and
-	  update_engine, are never checked, so boot and OTA keep working.
-	  Boot and recovery are on the allowlist unless their dedicated options
-	  are enabled.
+	  Restrict raw block operations by processes marked as descendants
+	  of a root manager. Other LSM and filesystem checks still apply.
+
+config BBG_THYME_DEVICE_ONLY
+	bool "Protect only thyme radio NV and calibration data"
+	depends on BBG && MACH_XIAOMI_THYME && OF
+	default y
+	help
+	  Protect the named internal UFS partitions holding modem state, EFS
+	  and calibration data, plus their containing raw disks. This does
+	  not make mounted filesystems read-only or change normal HAL access.
+	  Otherwise use the legacy partition allowlist.
 
 config BBG_BLOCK_BOOT
 	bool "Remove boot partitions from the allowlist"
-	depends on BBG
+	depends on BBG && !BBG_THYME_DEVICE_ONLY
 	default n
 
 config BBG_BLOCK_RECOVERY
 	bool "Remove the recovery partition from the allowlist"
-	depends on BBG
+	depends on BBG && !BBG_THYME_DEVICE_ONLY
 	default n

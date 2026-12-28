@@ -38,7 +38,7 @@ case "${NOMOUNT}" in
     *) NOMOUNT=0 ;;
 esac
 
-# BBG=1 enables Baseband Guard anti-brick protection; BBG=0 omits it.
+# BBG=1 enables Baseband Guard radio and calibration protection; BBG=0 omits it.
 BBG="${BBG:-1}"
 case "${BBG}" in
     1|true|TRUE|yes|y|Y|on) BBG=1 ;;
@@ -456,11 +456,7 @@ fi
 cfg_set \
     '# CONFIG_MODVERSIONS is not set'
 
-# Kernel-side anti-brick: Baseband Guard keeps the radio and identity
-# partitions read-only for untrusted (root-manager) processes.  boot, super,
-# dtbo, vbmeta and recovery stay writable so an in-system update can still
-# replace them.  BBG=0 turns the whole thing off.
-#
+# On thyme protect device-specific UFS data, not generic firmware images.
 # It registers through DEFINE_LSM with a cred blob, so it has to be listed in
 # CONFIG_LSM; without that the kernel disables the LSM and the Makefile
 # refuses to build.  The list is set here so both targets get it.
@@ -468,12 +464,14 @@ BBG_LSM_BASE='lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,app
 if [ "${BBG}" = "1" ]; then
     cfg_set \
         'CONFIG_BBG=y' \
+        'CONFIG_BBG_THYME_DEVICE_ONLY=y' \
         '# CONFIG_BBG_BLOCK_BOOT is not set' \
         '# CONFIG_BBG_BLOCK_RECOVERY is not set' \
         "CONFIG_LSM=\"${BBG_LSM_BASE},baseband_guard\""
 else
     cfg_set \
         '# CONFIG_BBG is not set' \
+        '# CONFIG_BBG_THYME_DEVICE_ONLY is not set' \
         '# CONFIG_BBG_BLOCK_BOOT is not set' \
         '# CONFIG_BBG_BLOCK_RECOVERY is not set' \
         "CONFIG_LSM=\"${BBG_LSM_BASE}\""
@@ -528,6 +526,22 @@ fi
 
 echo "[*] olddefconfig"
 make "${MAKE_OPTS[@]}" olddefconfig
+
+if [ "${BBG}" = 1 ]; then
+    for sym in BBG SECURITY_SELINUX; do
+        grep -qx "CONFIG_${sym}=y" "${OUT_DIR}/.config" || {
+            echo "[!] Required CONFIG_${sym} is missing"; exit 1;
+        }
+    done
+    grep -Fxq "CONFIG_LSM=\"${BBG_LSM_BASE},baseband_guard\"" "${OUT_DIR}/.config" || {
+        echo "[!] Baseband Guard LSM configuration changed"; exit 1;
+    }
+    if [ "${DEVICE_NAME}" = thyme ]; then
+        grep -qx 'CONFIG_BBG_THYME_DEVICE_ONLY=y' "${OUT_DIR}/.config" || {
+            echo "[!] Missing thyme device-only BBG policy"; exit 1;
+        }
+    fi
+fi
 
 # A SukiSU build that silently loses CONFIG_KSU produces a kernel with no
 # root interface while still booting, which is hard to diagnose on device.
