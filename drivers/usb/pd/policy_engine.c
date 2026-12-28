@@ -1111,8 +1111,20 @@ static int pd_eval_src_caps(struct usbpd *pd)
 			schedule_work(&pd->pdo_work);
 	}
 	/* First time connecting to a PD source and it supports USB data */
-	if (pd->peer_usb_comm && pd->current_dr == DR_UFP && !pd->pd_connected)
-		start_usb_peripheral(pd);
+	/*
+	 * ISOLATION TEST 20: skip the start_usb_peripheral() call made from
+	 * inside pd_eval_src_caps() (usbpd_wq context).  It runs the EXTCON_USB
+	 * blocking notifier chain synchronously from the PD state machine for
+	 * PD sources that advertise USB communication (a PD power bank does).
+	 */
+	{
+		static bool skip_eval_start_periph = true;
+
+		if (!skip_eval_start_periph &&
+		    pd->peer_usb_comm && pd->current_dr == DR_UFP &&
+		    !pd->pd_connected)
+			start_usb_peripheral(pd);
+	}
 
 	/* Select the first PDO (vSafe5V) immediately. */
 	/* Select thr first PDO for zimi adapter*/
