@@ -1099,17 +1099,11 @@ static int pd_eval_src_caps(struct usbpd *pd)
 			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
 	/*
-	 * ISOLATION TEST 19: the pdo_work (system_wq) walks the received PDOs
-	 * and writes back into smb5 while the usbpd_wq negotiation runs.
-	 * Skip it to test whether this concurrent system_wq writer is what
-	 * closes the lock/state cycle.
+	 * test 21: pdo_work restored (it is what turns the received PDOs into
+	 * the PD_VOLTAGE_MAX/PD_CURRENT_MAX that enable fast charging).  It was
+	 * not the crash trigger (test 19 still crashed with it skipped).
 	 */
-	{
-		static bool skip_pdo_work = true;
-
-		if (!skip_pdo_work)
-			schedule_work(&pd->pdo_work);
-	}
+	schedule_work(&pd->pdo_work);
 	/* First time connecting to a PD source and it supports USB data */
 	/*
 	 * ISOLATION TEST 20: skip the start_usb_peripheral() call made from
