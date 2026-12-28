@@ -1098,27 +1098,19 @@ static int pd_eval_src_caps(struct usbpd *pd)
 	power_supply_set_property(pd->usb_psy,
 			POWER_SUPPLY_PROP_PD_USB_SUSPEND_SUPPORTED, &val);
 
-	/*
-	 * test 21: pdo_work restored (it is what turns the received PDOs into
-	 * the PD_VOLTAGE_MAX/PD_CURRENT_MAX that enable fast charging).  It was
-	 * not the crash trigger (test 19 still crashed with it skipped).
-	 */
 	schedule_work(&pd->pdo_work);
-	/* First time connecting to a PD source and it supports USB data */
 	/*
-	 * ISOLATION TEST 20: skip the start_usb_peripheral() call made from
-	 * inside pd_eval_src_caps() (usbpd_wq context).  It runs the EXTCON_USB
-	 * blocking notifier chain synchronously from the PD state machine for
-	 * PD sources that advertise USB communication (a PD power bank does).
+	 * Removed: start_usb_peripheral() used to be called here, on the first
+	 * Source_Capabilities of a PD source that advertises USB
+	 * communication (a PD power bank does).  This runs on usbpd_wq and
+	 * drives extcon_set_property()/extcon_set_state_sync(EXTCON_USB),
+	 * i.e. the EXTCON_USB blocking notifier chain, synchronously while the
+	 * charger side also drives EXTCON_USB from its typec irq context -
+	 * the path that hard-locked the system (watchdog bite, PS_HOLD
+	 * reset) when a PD power bank was attached after a phone-to-phone
+	 * data session.  The peripheral is started by the normal sink attach
+	 * path (and by dr_swap()) instead.
 	 */
-	{
-		static bool skip_eval_start_periph = true;
-
-		if (!skip_eval_start_periph &&
-		    pd->peer_usb_comm && pd->current_dr == DR_UFP &&
-		    !pd->pd_connected)
-			start_usb_peripheral(pd);
-	}
 
 	/* Select the first PDO (vSafe5V) immediately. */
 	/* Select thr first PDO for zimi adapter*/
