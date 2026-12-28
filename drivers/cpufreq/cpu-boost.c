@@ -286,7 +286,7 @@ static void update_policy_online(void)
  * animation without starving the app that is being opened.  (-10, 9x, was
  * tried and felt too intrusive for normal background work.)
  */
-#define BBG_UI_NICE		(-5)
+#define BBG_UI_NICE		(-10)
 #define BBG_UI_MAX_SAVED	512
 
 static struct {
@@ -407,13 +407,13 @@ static void do_input_boost_rem(struct work_struct *work)
  * wakeup sits behind whatever is already scaling up.  For any cluster the
  * script left at 0, use a fraction of its maximum as the boost floor.
  */
-#define INPUT_BOOST_CLUSTER_FLOOR_PCT 60
+#define INPUT_BOOST_CLUSTER_FLOOR_PCT 80
 
 /*
  * The vendor script sets 120ms.  Keep the boost for one animation, but not
  * longer: anything beyond 250ms would hold the boost into normal use.
  */
-#define INPUT_BOOST_MIN_MS 250
+#define INPUT_BOOST_MIN_MS 400
 
 /*
  * The boost floor is a per-cluster value, not a per-CPU one: cpufreq keeps
